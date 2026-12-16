@@ -1,0 +1,165 @@
+/* UI de démo : l'échange de l'agent à gauche, le robot à droite.
+   Tous les jetons sont déclarés ici (:root) ; aucune valeur en dur ailleurs. */
+:root {
+  /* couleurs */
+  --bg: #101418;
+  --surface: #171c22;
+  --surface-2: #1d232b;
+  --text: #e8ecf1;
+  --muted: #9aa4b2;
+  --accent: #4da3ff;
+  --on-accent: #ffffff;
+  --ok: #37c871;
+  --warn: #f2a13a;
+  --bad: #e05252;
+  --border: #2a313b;
+  /* espacements : 4, 8, 12, 16, 24 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  /* rayons */
+  --radius-s: 8px;
+  --radius-m: 10px;
+  /* styles de texte : titre 18/600, sous-titre 14/600, corps 13, légende 12 */
+  --fs-title: 18px;
+  --fs-heading: 14px;
+  --fs-body: 13px;
+  --fs-caption: 12px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: var(--fs-body);
+  background: var(--bg);
+  color: var(--text);
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+
+header h1 { font-size: var(--fs-title); margin: 0; }
+header .sub { color: var(--muted); font-size: var(--fs-caption); }
+
+main {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  height: calc(100vh - 57px);
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel h2 {
+  font-size: var(--fs-heading);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.msg {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+}
+.msg.user { background: var(--accent); color: var(--on-accent); align-self: flex-end; max-width: 85%; }
+.msg.agent { background: var(--surface-2); border: 1px solid var(--border); align-self: flex-start; max-width: 92%; }
+.msg.agent .tag { display: block; font-size: var(--fs-caption); color: var(--muted); margin-bottom: var(--sp-1); }
+.msg.ask { background: #2b2416; border: 1px solid var(--warn); }
+.msg.ok { border-color: var(--ok); }
+.msg.bad { border-color: var(--bad); }
+
+.logline {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  padding-left: var(--sp-2);
+  border-left: 2px solid var(--border);
+}
+.logline b { color: var(--text); font-weight: 600; }
+
+.composer {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--border);
+}
+.composer select, .composer input {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  padding: var(--sp-2);
+  font-size: var(--fs-body);
+}
+.composer input { flex: 1; }
+.composer button {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: none;
+  border-radius: var(--radius-s);
+  padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-body);
+  cursor: pointer;
+  font-weight: 600;
+}
+.composer button:disabled { opacity: 0.5; cursor: wait; }
+
+.views {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  overflow-y: auto;
+}
+.views img {
+  width: 100%;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.robotbar { border-top: none; padding: var(--sp-2) var(--sp-3); }
+.robotbar input { flex: 1; font-size: var(--fs-caption); }
+.views .cap { font-size: var(--fs-caption); color: var(--muted); margin: var(--sp-1) 0 var(--sp-2); }
+
+.state { display: flex; gap: var(--sp-2); flex-wrap: wrap; padding: 0 var(--sp-3) var(--sp-3); }
+.chip {
+  font-size: var(--fs-caption);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.chip.ok { border-color: var(--ok); color: var(--ok); }
+.chip.bad { border-color: var(--bad); color: var(--bad); }
+.chip.busy { border-color: var(--warn); color: var(--warn); }

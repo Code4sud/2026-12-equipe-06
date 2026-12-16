@@ -1,7 +1,15 @@
-.env
-.env.*
-node_modules/
-dist/
+# Python
 __pycache__/
+*.pyc
+.pytest_cache/
 .venv/
-.DS_Store
+
+# Node (le bundle ui/static/bundle.js est commité pour une démo sans Node)
+code/ui/node_modules/
+code/ui/npmrun.js
+code/ui/*.txt
+code/ui/package-lock.json
+
+# Enregistrements de travail (la vidéo de rendu, video.mp4, reste commitée)
+*.mov
+*.raw

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "lockedAt": "2026-12-16T12:57:34.233Z",
+  "counts": {
+    "colorLiterals": 0,
+    "spacingOffScale": 0,
+    "radiusOffScale": 0,
+    "unusedTokens": 0,
+    "hardcodedComponents": 0,
+    "colorSites": 0
+  }
+}

@@ -1,0 +1,1119 @@
+{
+ "version": 2,
+ "scannedAt": "2026-12-16T14:40:33.930Z",
+ "stack": {
+  "css": "css-vars",
+  "ui": "react",
+  "tokenFiles": [
+   "code/ui/static/style.css"
+  ]
+ },
+ "tokens": [
+  {
+   "id": "--sp-2",
+   "kind": "other",
+   "value": "8px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 18,
+    "col": 3,
+    "context": ":root › --sp-2"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 73,
+     "col": 3,
+     "context": ".panel h2 › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 85,
+     "col": 3,
+     "context": ".chat › gap"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 89,
+     "col": 3,
+     "context": ".msg › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 104,
+     "col": 3,
+     "context": ".logline › padding-left"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 111,
+     "col": 3,
+     "context": ".composer › gap"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 112,
+     "col": 3,
+     "context": ".composer › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 120,
+     "col": 3,
+     "context": ".composer select,.composer input › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 129,
+     "col": 3,
+     "context": ".composer button › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 140,
+     "col": 3,
+     "context": ".views › gap"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 150,
+     "col": 31,
+     "context": ".robotbar › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 152,
+     "col": 66,
+     "context": ".views .cap › margin"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 154,
+     "col": 25,
+     "context": ".state › gap"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 157,
+     "col": 3,
+     "context": ".chip › padding"
+    }
+   ],
+   "usageCount": 13
+  },
+  {
+   "id": "--sp-3",
+   "kind": "other",
+   "value": "12px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 19,
+    "col": 3,
+    "context": ":root › --sp-3"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 45,
+     "col": 3,
+     "context": "header › gap"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 46,
+     "col": 3,
+     "context": "header › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 56,
+     "col": 3,
+     "context": "main › gap"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 57,
+     "col": 3,
+     "context": "main › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 73,
+     "col": 3,
+     "context": ".panel h2 › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 82,
+     "col": 3,
+     "context": ".chat › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 89,
+     "col": 3,
+     "context": ".msg › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 112,
+     "col": 3,
+     "context": ".composer › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 141,
+     "col": 3,
+     "context": ".views › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 150,
+     "col": 31,
+     "context": ".robotbar › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 154,
+     "col": 60,
+     "context": ".state › padding"
+    }
+   ],
+   "usageCount": 11
+  },
+  {
+   "id": "--border",
+   "kind": "color",
+   "value": "#2a313b",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 15,
+    "col": 3,
+    "context": ":root › --border"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 47,
+     "col": 3,
+     "context": "header › border-bottom"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 63,
+     "col": 3,
+     "context": ".panel › border"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 74,
+     "col": 3,
+     "context": ".panel h2 › border-bottom"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 95,
+     "col": 44,
+     "context": ".msg.agent › border"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 105,
+     "col": 3,
+     "context": ".logline › border-left"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 113,
+     "col": 3,
+     "context": ".composer › border-top"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 118,
+     "col": 3,
+     "context": ".composer select,.composer input › border"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 147,
+     "col": 3,
+     "context": ".views img › border"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 159,
+     "col": 3,
+     "context": ".chip › border"
+    }
+   ],
+   "usageCount": 9
+  },
+  {
+   "id": "--fs-caption",
+   "kind": "size",
+   "value": "12px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 29,
+    "col": 3,
+    "context": ":root › --fs-caption"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 51,
+     "col": 36,
+     "context": "header .sub › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 96,
+     "col": 35,
+     "context": ".msg.agent .tag › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 102,
+     "col": 3,
+     "context": ".logline › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 151,
+     "col": 28,
+     "context": ".robotbar input › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 152,
+     "col": 15,
+     "context": ".views .cap › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 156,
+     "col": 3,
+     "context": ".chip › font-size"
+    }
+   ],
+   "usageCount": 6
+  },
+  {
+   "id": "--muted",
+   "kind": "color",
+   "value": "#9aa4b2",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 9,
+    "col": 3,
+    "context": ":root › --muted"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 51,
+     "col": 15,
+     "context": "header .sub › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 75,
+     "col": 3,
+     "context": ".panel h2 › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 96,
+     "col": 65,
+     "context": ".msg.agent .tag › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 103,
+     "col": 3,
+     "context": ".logline › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 152,
+     "col": 45,
+     "context": ".views .cap › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 161,
+     "col": 3,
+     "context": ".chip › color"
+    }
+   ],
+   "usageCount": 6
+  },
+  {
+   "id": "--fs-body",
+   "kind": "size",
+   "value": "13px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 28,
+    "col": 3,
+    "context": ":root › --fs-body"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 37,
+     "col": 3,
+     "context": "body › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 91,
+     "col": 3,
+     "context": ".msg › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 121,
+     "col": 3,
+     "context": ".composer select,.composer input › font-size"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 130,
+     "col": 3,
+     "context": ".composer button › font-size"
+    }
+   ],
+   "usageCount": 4
+  },
+  {
+   "id": "--radius-s",
+   "kind": "radius",
+   "value": "8px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 23,
+    "col": 3,
+    "context": ":root › --radius-s"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 90,
+     "col": 3,
+     "context": ".msg › border-radius"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 119,
+     "col": 3,
+     "context": ".composer select,.composer input › border-radius"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 128,
+     "col": 3,
+     "context": ".composer button › border-radius"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 146,
+     "col": 3,
+     "context": ".views img › border-radius"
+    }
+   ],
+   "usageCount": 4
+  },
+  {
+   "id": "--bad",
+   "kind": "color",
+   "value": "#e05252",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 14,
+    "col": 3,
+    "context": ":root › --bad"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 99,
+     "col": 12,
+     "context": ".msg.bad › border-color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 164,
+     "col": 13,
+     "context": ".chip.bad › border-color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 164,
+     "col": 39,
+     "context": ".chip.bad › color"
+    }
+   ],
+   "usageCount": 3
+  },
+  {
+   "id": "--ok",
+   "kind": "color",
+   "value": "#37c871",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 12,
+    "col": 3,
+    "context": ":root › --ok"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 98,
+     "col": 11,
+     "context": ".msg.ok › border-color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 163,
+     "col": 12,
+     "context": ".chip.ok › border-color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 163,
+     "col": 37,
+     "context": ".chip.ok › color"
+    }
+   ],
+   "usageCount": 3
+  },
+  {
+   "id": "--sp-1",
+   "kind": "other",
+   "value": "4px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 17,
+    "col": 3,
+    "context": ":root › --sp-1"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 96,
+     "col": 86,
+     "context": ".msg.agent .tag › margin-bottom"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 152,
+     "col": 66,
+     "context": ".views .cap › margin"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 157,
+     "col": 3,
+     "context": ".chip › padding"
+    }
+   ],
+   "usageCount": 3
+  },
+  {
+   "id": "--sp-4",
+   "kind": "other",
+   "value": "16px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 20,
+    "col": 3,
+    "context": ":root › --sp-4"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 46,
+     "col": 3,
+     "context": "header › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 57,
+     "col": 3,
+     "context": "main › padding"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 129,
+     "col": 3,
+     "context": ".composer button › padding"
+    }
+   ],
+   "usageCount": 3
+  },
+  {
+   "id": "--surface-2",
+   "kind": "color",
+   "value": "#1d232b",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 7,
+    "col": 3,
+    "context": ":root › --surface-2"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 95,
+     "col": 14,
+     "context": ".msg.agent › background"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 116,
+     "col": 3,
+     "context": ".composer select,.composer input › background"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 160,
+     "col": 3,
+     "context": ".chip › background"
+    }
+   ],
+   "usageCount": 3
+  },
+  {
+   "id": "--text",
+   "kind": "color",
+   "value": "#e8ecf1",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 8,
+    "col": 3,
+    "context": ":root › --text"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 39,
+     "col": 3,
+     "context": "body › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 107,
+     "col": 14,
+     "context": ".logline b › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 117,
+     "col": 3,
+     "context": ".composer select,.composer input › color"
+    }
+   ],
+   "usageCount": 3
+  },
+  {
+   "id": "--warn",
+   "kind": "color",
+   "value": "#f2a13a",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 13,
+    "col": 3,
+    "context": ":root › --warn"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 97,
+     "col": 33,
+     "context": ".msg.ask › border"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 165,
+     "col": 14,
+     "context": ".chip.busy › border-color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 165,
+     "col": 41,
+     "context": ".chip.busy › color"
+    }
+   ],
+   "usageCount": 3
+  },
+  {
+   "id": "--accent",
+   "kind": "color",
+   "value": "#4da3ff",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 10,
+    "col": 3,
+    "context": ":root › --accent"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 94,
+     "col": 13,
+     "context": ".msg.user › background"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 125,
+     "col": 3,
+     "context": ".composer button › background"
+    }
+   ],
+   "usageCount": 2
+  },
+  {
+   "id": "--bg",
+   "kind": "color",
+   "value": "#101418",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 5,
+    "col": 3,
+    "context": ":root › --bg"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 38,
+     "col": 3,
+     "context": "body › background"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 148,
+     "col": 3,
+     "context": ".views img › background"
+    }
+   ],
+   "usageCount": 2
+  },
+  {
+   "id": "--on-accent",
+   "kind": "color",
+   "value": "#ffffff",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 11,
+    "col": 3,
+    "context": ":root › --on-accent"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 94,
+     "col": 40,
+     "context": ".msg.user › color"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 126,
+     "col": 3,
+     "context": ".composer button › color"
+    }
+   ],
+   "usageCount": 2
+  },
+  {
+   "id": "--fs-heading",
+   "kind": "size",
+   "value": "14px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 27,
+    "col": 3,
+    "context": ":root › --fs-heading"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 71,
+     "col": 3,
+     "context": ".panel h2 › font-size"
+    }
+   ],
+   "usageCount": 1
+  },
+  {
+   "id": "--fs-title",
+   "kind": "size",
+   "value": "18px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 26,
+    "col": 3,
+    "context": ":root › --fs-title"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 50,
+     "col": 13,
+     "context": "header h1 › font-size"
+    }
+   ],
+   "usageCount": 1
+  },
+  {
+   "id": "--radius-m",
+   "kind": "radius",
+   "value": "10px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 24,
+    "col": 3,
+    "context": ":root › --radius-m"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 64,
+     "col": 3,
+     "context": ".panel › border-radius"
+    }
+   ],
+   "usageCount": 1
+  },
+  {
+   "id": "--surface",
+   "kind": "color",
+   "value": "#171c22",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 6,
+    "col": 3,
+    "context": ":root › --surface"
+   },
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 62,
+     "col": 3,
+     "context": ".panel › background"
+    }
+   ],
+   "usageCount": 1
+  },
+  {
+   "id": "--sp-5",
+   "kind": "other",
+   "value": "24px",
+   "declaredAt": {
+    "file": "code/ui/static/style.css",
+    "line": 21,
+    "col": 3,
+    "context": ":root › --sp-5"
+   },
+   "usages": [],
+   "usageCount": 0
+  }
+ ],
+ "literals": [
+  {
+   "kind": "color",
+   "value": "#2B2416",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 97,
+     "col": 12,
+     "context": ".msg.ask › background"
+    }
+   ],
+   "occurrenceCount": 1,
+   "nearest": {
+    "tokenId": "--surface-2",
+    "distance": 4.49
+   }
+  },
+  {
+   "kind": "radius",
+   "value": "20px",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 158,
+     "col": 3,
+     "context": ".chip › border-radius"
+    }
+   ],
+   "occurrenceCount": 1
+  }
+ ],
+ "textStyles": [
+  {
+   "id": "ts-12-400",
+   "sizePx": 12,
+   "weight": 400,
+   "sizeToken": "--fs-caption",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 51,
+     "col": 36,
+     "context": "header .sub"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 96,
+     "col": 35,
+     "context": ".msg.agent .tag"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 102,
+     "col": 3,
+     "context": ".logline"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 151,
+     "col": 28,
+     "context": ".robotbar input"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 152,
+     "col": 15,
+     "context": ".views .cap"
+    },
+    {
+     "file": "code/ui/static/style.css",
+     "line": 156,
+     "col": 3,
+     "context": ".chip"
+    }
+   ],
+   "occurrenceCount": 6,
+   "near": [
+    "ts-13-400",
+    "ts-13-400-segoe-ui",
+    "ts-13-400-1.45"
+   ]
+  },
+  {
+   "id": "ts-13-400",
+   "sizePx": 13,
+   "weight": 400,
+   "sizeToken": "--fs-body",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 121,
+     "col": 3,
+     "context": ".composer select,.composer input"
+    }
+   ],
+   "occurrenceCount": 1,
+   "near": [
+    "ts-12-400"
+   ]
+  },
+  {
+   "id": "ts-13-400-segoe-ui",
+   "family": "Segoe UI",
+   "sizePx": 13,
+   "weight": 400,
+   "sizeToken": "--fs-body",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 36,
+     "col": 3,
+     "context": "body"
+    }
+   ],
+   "occurrenceCount": 1,
+   "near": [
+    "ts-12-400"
+   ]
+  },
+  {
+   "id": "ts-13-400-1.45",
+   "sizePx": 13,
+   "weight": 400,
+   "lineHeight": 1.45,
+   "sizeToken": "--fs-body",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 91,
+     "col": 3,
+     "context": ".msg"
+    }
+   ],
+   "occurrenceCount": 1,
+   "near": [
+    "ts-12-400"
+   ]
+  },
+  {
+   "id": "ts-13-600",
+   "sizePx": 13,
+   "weight": 600,
+   "sizeToken": "--fs-body",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 130,
+     "col": 3,
+     "context": ".composer button"
+    }
+   ],
+   "occurrenceCount": 1,
+   "near": [
+    "ts-14-600"
+   ]
+  },
+  {
+   "id": "ts-14-600",
+   "sizePx": 14,
+   "weight": 600,
+   "sizeToken": "--fs-heading",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 71,
+     "col": 3,
+     "context": ".panel h2"
+    }
+   ],
+   "occurrenceCount": 1,
+   "near": [
+    "ts-13-600"
+   ]
+  },
+  {
+   "id": "ts-18-400",
+   "sizePx": 18,
+   "weight": 400,
+   "sizeToken": "--fs-title",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 50,
+     "col": 13,
+     "context": "header h1"
+    }
+   ],
+   "occurrenceCount": 1,
+   "near": []
+  }
+ ],
+ "spacing": [],
+ "radius": [
+  {
+   "value": "20px",
+   "occurrences": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 158,
+     "col": 3,
+     "context": ".chip › border-radius"
+    }
+   ],
+   "occurrenceCount": 1,
+   "near": []
+  }
+ ],
+ "shadows": [],
+ "fonts": [
+  {
+   "family": "Segoe UI",
+   "source": "system",
+   "weights": [],
+   "usages": [
+    {
+     "file": "code/ui/static/style.css",
+     "line": 36,
+     "col": 3,
+     "context": "body › font-family"
+    }
+   ],
+   "usageCount": 1
+  }
+ ],
+ "components": [],
+ "drift": [
+  {
+   "code": "literal_near_token",
+   "severity": "error",
+   "subjects": [
+    "color:#2B2416",
+    "--surface-2"
+   ]
+  },
+  {
+   "code": "near_duplicate_text_styles",
+   "severity": "warn",
+   "subjects": [
+    "ts-12-400",
+    "ts-13-400"
+   ]
+  },
+  {
+   "code": "near_duplicate_text_styles",
+   "severity": "warn",
+   "subjects": [
+    "ts-12-400",
+    "ts-13-400-segoe-ui"
+   ]
+  },
+  {
+   "code": "near_duplicate_text_styles",
+   "severity": "warn",
+   "subjects": [
+    "ts-12-400",
+    "ts-13-400-1.45"
+   ]
+  },
+  {
+   "code": "near_duplicate_text_styles",
+   "severity": "warn",
+   "subjects": [
+    "ts-13-600",
+    "ts-14-600"
+   ]
+  },
+  {
+   "code": "token_unused",
+   "severity": "info",
+   "subjects": [
+    "--sp-5"
+   ]
+  }
+ ],
+ "spacingScale": [],
+ "radiusScale": [
+  8,
+  10,
+  20
+ ],
+ "files": {
+  "code/ui/static/style.css": "b291279eca7ba846",
+  "code/ui/index.html": "e3322e32ec5cb271",
+  "index.html": "6b9499de16c8a067",
+  "code/ui/npmrun.js": "3bd781accca8ba55",
+  "code/ui/src/main.jsx": "02b860b4fe99ad1e",
+  "code/ui/static/bundle.js": "ab54b86a5e463541"
+ },
+ "coverage": {
+  "css": 1,
+  "tsx": 3,
+  "skipped": []
+ },
+ "durationMs": 70
+}

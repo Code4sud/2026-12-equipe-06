@@ -669,3 +669,26 @@ def test_oreus_feminine_or_plural_values_are_accepted():
     assert goal["cube"] == {"shape": "boule", "size": "petit", "color": "bleu"} and goal["tray"] == {"color": "vert"}
     rules = from_llm({"action": "sort", "rules": [{"cube": {"color": "rouges", "shape": "boules"}, "tray": {"color": "same"}}]})
     assert rules["rules"][0]["cube"] == {"color": "rouge", "shape": "boule"}
+
+
+def test_above_pose_descend_puis_remonte_a_l_ecart():
+    """Près de la base la pince verticale ne monte pas à APPROACH : approche plus basse, puis passage en hauteur
+    décalé vers l'extérieur pour que l'objet tenu ne frôle pas ses voisins."""
+    from types import SimpleNamespace
+
+    from clawbot.challenges.manipulation import above_pose
+    from clawbot.robot import MotionError
+
+    class Arm:  # atteint z <= 0.045 partout, plus haut seulement à plus de 0.18 m de la base
+        kin = SimpleNamespace(frame=lambda q: (np.array(q["p"]), np.eye(3)))
+
+        def plan(self, x, y, z, yaw=None):
+            if z > 0.045 and np.hypot(x, y) < 0.18:
+                raise MotionError("hors d'atteinte")
+            return {"p": (x, y, z)}, np.eye(3)
+    q, high = above_pose(Arm(), (0.15, 0.0), 0.003, 0.0, 0)  # side 0 : pointe au centre
+    assert q["p"][2] == pytest.approx(0.043) and high["p"] == pytest.approx((0.184, 0.0, 0.053))  # pointe à 0.154 (demi-mâchoire), +3 cm
+    q, high = above_pose(Arm(), (0.25, 0.0), 0.003, 0.0, 0)  # loin de la base : approche normale, pas de passage
+    assert q["p"][2] == pytest.approx(0.053) and high is None
+    with pytest.raises(MotionError):
+        above_pose(Arm(), (0.1, 0.0), 0.05, 0.0, 0)

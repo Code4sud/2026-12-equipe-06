@@ -288,6 +288,7 @@ export default function App() {
       patch((m) => ({
         ...m,
         live: false,
+        at: Date.now(),
         choices: final.question ? final.choices : undefined,
         kind: final.error ? "bad" : final.question ? "ask" : shown ? (shown.ok ? "ok" : "bad") : final.ok ? "ok" : "bad",
         text:
@@ -298,7 +299,7 @@ export default function App() {
           (final.ok ? "Mission terminée." : "Mission interrompue."),
       }));
     } catch (err) {
-      patch((m) => ({ ...m, live: false, kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
+      patch((m) => ({ ...m, live: false, at: Date.now(), kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
     } finally {
       setActive((n) => n - 1);
     }

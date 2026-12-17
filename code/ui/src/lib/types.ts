@@ -70,6 +70,8 @@ export interface ChatMessage {
   choices?: string[];
   /** mission still running: the log grows as the agent acts */
   live?: boolean;
+  /** agent message: when its final answer reached the browser (ms since epoch), shown on hover */
+  at?: number;
 }
 
 /** One line of the NDJSON stream sent by POST /run. */

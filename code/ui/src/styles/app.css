@@ -243,6 +243,32 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .msg__text--bad { color: var(--bad); }
 .msg__text--ask { color: var(--warn); }
 
+/* answer details (date, tokens, cost, energy): a quiet line under each ClawBot answer, revealed on hover or
+   keyboard focus; its space is always reserved, so revealing it never moves or covers the conversation */
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+.msg--agent:hover .meta,
+.msg--agent:focus-within .meta { opacity: 1; }
+.meta__item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.meta__icon { flex: 0 0 auto; color: var(--faint); }
+.meta__sub { color: var(--faint); opacity: 0.85; }
+.msg--agent:hover .meta__item { color: var(--muted); }
+/* touch screens have no hover: the line stays visible, just as quiet */
+@media (hover: none) {
+  .meta { opacity: 1; }
+  .meta__item { white-space: normal; }
+}
+
 .msg__note {
   font-size: var(--fs-caption);
   color: var(--muted);
@@ -666,7 +692,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
   .plan__bar span { transition: none; }
   .layout { transition: none; }
-  .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }
+  .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion, .meta { transition: none; }
 }
 
 .modal__head {

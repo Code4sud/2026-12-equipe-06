@@ -16,7 +16,7 @@ import re
 import numpy as np
 
 from ..perception import point_in_tray
-from .manipulation import ALLOWED, Ambiguity, NotFound, canon, describe, select
+from .manipulation import ALLOWED, Ambiguity, NotFound, canon, describe, find_same, select
 
 SAME = "same"  # destination « plateau de même couleur que le cube »
 KEEP = "keep"  # destination « ne pas bouger » (réponse « laisse-le » à une question de l'agent)
@@ -306,6 +306,7 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tu
                      if occupants else (", qu'il partagera : je le pose dans un coin pour laisser la place aux suivants."
                                         if expected > 1 else ", au centre.")))
         pinned = [r for r in rules if "at" in r["cube"] and _matches(cube, r["cube"], scene["cubes"])]
+        slipped = None
         held, angle, cause = ctx.pick(cube)
         if held is None:
             ctx.think(f"Je mets ce cube de côté ({cause}) et je passe au suivant.")
@@ -316,12 +317,22 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tu
             release = min(cfg.gripper_open, (angle or cfg.gripper_open) + RELEASE_EXTRA)
             ctx.think(f"Je le pose dans {tray['id']} et j'ouvre la pince à {release:.0f}° seulement, "
                       f"pour ne pas heurter les cubes voisins.")
-            ctx.drop(held, tray, slot, release)
-            for r in pinned:  # le cube épinglé est désormais à son emplacement de dépôt
-                r["cube"]["at"] = list(slot)
+            if ctx.drop(held, tray, slot, release):
+                for r in pinned:  # le cube épinglé est désormais à son emplacement de dépôt
+                    r["cube"]["at"] = list(slot)
+                moved += 1
+            else:  # tombé en route : la nouvelle perception ci-dessous le remet dans les cubes à ranger
+                slipped = held
             ctx.park()
-            moved += 1
-        scene = ctx.observe_stable(f"après l'étape {step}")
+        new = ctx.observe_stable(f"après l'étape {step}")
+        if slipped and pinned:  # le cube épinglé est le cube de même sorte apparu là où il n'y avait rien
+            loose = [c for c in new["cubes"] if _same_kind(c, slipped) and find_same(scene, c, max_dist=0.015) is None]
+            if loose:
+                for r in pinned:
+                    r["cube"]["at"] = list(loose[0]["xyz"][:2])
+                ctx.think(f"Je retrouve le {name(slipped)} tombé en ({loose[0]['xyz'][0]:.3f}, "
+                          f"{loose[0]['xyz'][1]:.3f}) : c'est toujours lui que vise la consigne, je le reprendrai.")
+        scene = new
         todo, _ = assign(scene, rules)
         ctx.think(f"Je regarde la table : {len(todo)} cube(s) encore à ranger." if todo else
                   "Je regarde la table : tous les cubes visés sont dans leur plateau.")

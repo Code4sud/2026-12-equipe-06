@@ -395,6 +395,42 @@ def test_challenge4_conversation_rule_question_answer(tmp_path):
 def test_challenge4_bench_no_false_success(tmp_path):
     """Sur des scènes tirées au hasard et avec des aléas, l'agent range tout ou reconnaît son échec, jamais l'inverse."""
     from clawbot import dryrun
-    report = dryrun.bench(_sim_cfg(tmp_path), n=4, oreus=False, noise=dryrun.Noise(0.3, 0.016, 0.2))
+    report = dryrun.bench(_sim_cfg(tmp_path), n=4, oreus=False, noise=dryrun.Noise(0.3, 0.016, 0.2, 0.1))
     rows = [l.split("|") for l in report.splitlines() if l.startswith("| ") and "/" in l.split("|")[2]]
     assert rows and all(r[5].strip() == "0" for r in rows)  # colonne « succès annoncé à tort »
+
+
+def test_cube_slipping_in_transport_is_caught_by_gripper_camera(tmp_path):
+    """Le cube glisse à chaque transport : l'agent ne lâche rien, ne se déclare pas réussi et dit pourquoi."""
+    import random
+    from clawbot import dryrun
+    scene = dryrun.random_scene(random.Random(2))
+    cube, tray = scene["cubes"][0], scene["trays"][0]
+    msg = f"Dépose le {cube['size']} cube {cube['color']} sur le plateau {tray['color']}."
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), [msg], scene, seed=2, oreus=False, run_dir=tmp_path / "a",
+                                    noise=dryrun.Noise(0, 0, 0, slip=1.0))
+    assert not reps[-1]["ok"] and "glissé" in reps[-1]["cause"] and ctx.stats["depots"] == 0
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), [msg], scene, seed=2, oreus=False, run_dir=tmp_path / "b",
+                                    noise=dryrun.Noise(0, 0, 0, slip=0.0))
+    assert reps[-1]["ok"] and ctx.stats["depots"] == 1
+
+
+def test_real_arm_pick_and_drop_check_gripper_camera():
+    """Code du vrai bras (pas la simulation) : contrôle pince après levée, puis au-dessus du plateau avant d'ouvrir."""
+    from types import SimpleNamespace
+    import numpy as np
+    from clawbot.challenges import manipulation
+    from clawbot.config import Config
+    calls = []
+    rb = SimpleNamespace(plan=lambda x, y, z, yaw: ({"x": x}, np.eye(3)), go=lambda q, label: calls.append(label),
+                         gripper=lambda a: calls.append(f"pince {a}") or 17.5)
+    frac = iter([0.30, 0.05])  # cube vu après la levée, plus vu au-dessus du plateau
+    ctx = SimpleNamespace(cfg=Config(), robot=rb, log=lambda *a, **k: None, think=lambda t: None,
+                          held_fraction=lambda color, label: next(frac), gripper_angle=lambda: 1.0)
+    cube = {"color": "bleu", "size": "petit", "xyz": [0.25, 0.0, 0.02], "yaw_img_deg": 0}
+    tray = {"xyz": [0.2, 0.15, 0.0], "angle_deg": 0}
+    held, angle, cause = manipulation.pick(ctx, cube)
+    assert held is cube and angle == 17.5 and calls[-1] == "cube levé :"
+    calls.clear()
+    assert manipulation.drop(ctx, cube, tray) is False
+    assert calls == ["au-dessus du plateau :"]  # ni descente ni ouverture : le cube a glissé

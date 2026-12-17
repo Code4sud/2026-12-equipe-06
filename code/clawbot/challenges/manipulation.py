@@ -197,6 +197,30 @@ def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
     return q
 
 
+def holds(ctx, cube: dict, angle: float | None, label: str) -> tuple[bool, float, bool]:
+    """Caméra de pince et angle des mâchoires : le cube est-il entre les mâchoires ? Rend (tenu, part de couleur, vide)."""
+    frac = ctx.held_fraction(cube["color"], label)
+    empty = angle is not None and angle < 3.0  # pince refermée à fond = rien entre les mâchoires
+    ctx.log("saisie", f"{label} : angle de pince {angle if angle is None else round(angle, 1)}°, "
+                      f"{frac:.0%} de {cube['color']} entre les mâchoires")
+    return frac > HELD_MIN and not empty, frac, empty
+
+
+def check_transport(ctx, cube: dict) -> bool:
+    """Bras au-dessus du plateau, avant d'ouvrir : le cube est-il toujours dans la pince ?"""
+    held, frac, empty = holds(ctx, cube, ctx.gripper_angle(), "pince au-dessus du plateau")
+    if held:
+        ctx.log("vérification", "cube toujours tenu au-dessus du plateau")
+        ctx.think(f"Au-dessus du plateau, la caméra de la pince voit encore {frac:.0%} de {cube['color']} entre les "
+                  f"mâchoires : le cube n'a pas glissé pendant le transport, je le pose.")
+        return True
+    ctx.log("vérification", "cube perdu pendant le transport")
+    ctx.think(("Les mâchoires se sont refermées à fond" if empty else
+               f"La caméra de la pince ne voit plus que {frac:.0%} de {cube['color']}")
+              + " : le cube a glissé pendant le transport. Je n'ouvre pas la pince et je regarde la table.")
+    return False
+
+
 def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | None, str | None]:
     """Saisit le cube, contrôle par la caméra de pince, reprend sur échec. Rend (cube tenu, angle de pince, cause)."""
     cfg, rb = ctx.cfg, ctx.robot
@@ -216,15 +240,12 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
         rb.go(q_grasp, "en position de saisie :")
         angle = rb.gripper(cfg.gripper_closed)
         rb.go(q_above, "cube levé :")
-        # vérification par la caméra de pince : on ne replie PAS le bras cube en main (le cube accroche le rebord avant)
-        frac = ctx.held_fraction(cube["color"], f"pince après saisie (essai {attempt})")
-        empty = angle is not None and angle < 3.0  # pince refermée à fond = rien entre les mâchoires
-        ctx.log("saisie", f"angle de pince {angle if angle is None else round(angle, 1)}°, "
-                          f"{frac:.0%} de {cube['color']} entre les mâchoires")
-        if frac > HELD_MIN and not empty:
+        # vérification par la caméra de pince, cube levé : on ne replie PAS le bras cube en main (il accroche le rebord)
+        held, frac, empty = holds(ctx, cube, angle, f"pince après saisie et levée (essai {attempt})")
+        if held:
             ctx.log("vérification", "saisie réussie : le cube est entre les mâchoires")
-            ctx.think(f"La caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en faut "
-                      f"plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens le cube.")
+            ctx.think(f"Cube levé, la caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en "
+                      f"faut plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens le cube.")
             return cube, angle, None
         ctx.log("vérification", "saisie ratée : nouvelle perception de la scène")
         ctx.think(("La pince s'est refermée complètement : je n'ai rien attrapé." if empty else
@@ -243,10 +264,11 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
     return None, None, f"saisie impossible après {max_attempts} essais"
 
 
-def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> None:
+def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> bool:
     """Pose le cube tenu dans le plateau, en xy (centre du plateau par défaut), puis dégage le bras.
 
-    release : angle d'ouverture au lâcher ; une ouverture modérée évite de heurter les cubes voisins."""
+    release : angle d'ouverture au lâcher ; une ouverture modérée évite de heurter les cubes voisins.
+    Rend False, sans ouvrir, si la caméra de pince montre que le cube a glissé pendant le transport."""
     cfg, rb = ctx.cfg, ctx.robot
     side = cfg.cube_large if cube["size"] == "grand" else cfg.cube_small
     tx, ty = xy if xy is not None else tray["xyz"][:2]
@@ -255,9 +277,12 @@ def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> 
     q_drop = jaw_pose(rb, (tx, ty), tz + GRASP_HEIGHT + RELEASE_GAP, side, yaw)
     q_above = jaw_pose(rb, (tx, ty), tz + side + APPROACH, side, yaw)
     rb.go(q_above, "au-dessus du plateau :")
+    if not check_transport(ctx, cube):
+        return False
     rb.go(q_drop, "dépôt :")
     rb.gripper(cfg.gripper_open if release is None else release)
     rb.go(q_above, "dégagement :")
+    return True
 
 
 def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
@@ -269,25 +294,47 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
     if tray:
         ctx.think(explain_choice(scene["trays"], goal["tray"], "plateau", tray))
 
-    cube, _, cause = ctx.pick(cube, max_attempts)
-    if cube is None:
-        return {"ok": False, "cause": cause}
-    if goal["action"] == "take":
-        ctx.think("La consigne demandait seulement de prendre le cube : c'est fait, je le garde en main.")
-        return {"ok": True, "cube": cube}
-
-    ctx.think(f"Je transporte le cube au-dessus de {tray['id']}, je le pose à {RELEASE_GAP * 1000:.0f} mm du fond "
-              f"et j'ouvre la pince ; puis je replie le bras pour que la caméra du dessus voie le résultat.")
-    ctx.drop(cube, tray)
+    target = cube
+    for transport in (1, 2):
+        cube, _, cause = ctx.pick(cube, max_attempts)
+        if cube is None:
+            return {"ok": False, "cause": cause}
+        if goal["action"] == "take":
+            ctx.think("Contrôle final : la caméra de la pince confirme que je tiens le cube, bras levé. La consigne "
+                      "demandait seulement de le prendre : c'est fait, je le garde en main.")
+            return {"ok": True, "cube": cube}
+        ctx.think(f"Je transporte le cube au-dessus de {tray['id']} ; avant d'ouvrir je vérifie à la caméra de pince "
+                  f"qu'il est toujours tenu, puis je le pose à {RELEASE_GAP * 1000:.0f} mm du fond et je replie le bras "
+                  f"pour que la caméra du dessus voie le résultat.")
+        if ctx.drop(cube, tray):
+            break
+        ctx.park()
+        fallen = ctx.observe_stable("après la chute du cube en transport")
+        # le cube tombé est celui de même sorte qui n'est plus à une place connue ; le plus proche du plateau
+        loose = [c for c in fallen["cubes"] if c["color"] == cube["color"] and c["size"] == cube["size"]
+                 and find_same(scene, c, max_dist=0.015) is None]
+        if not loose or transport == 2:
+            return {"ok": False, "cause": "le cube a glissé de la pince pendant le transport"
+                                          + ("" if loose else " et je ne le retrouve pas sur la table")}
+        cube = min(loose, key=lambda c: (c["xyz"][0] - tray["xyz"][0]) ** 2 + (c["xyz"][1] - tray["xyz"][1]) ** 2)
+        ctx.think(f"Je retrouve le cube tombé en ({cube['xyz'][0]:.3f}, {cube['xyz'][1]:.3f}) : je le reprends.")
+    else:
+        return {"ok": False, "cause": "le cube a glissé de la pince pendant le transport"}
     ctx.park()
-    final = ctx.observe("scène finale")
+    final = ctx.observe("contrôle final")
     tx, ty = tray["xyz"][:2]
     placed = [c for c in final["cubes"] if c["color"] == cube["color"] and c["size"] == cube["size"]
               and point_in_tray(c["xyz"], tray)]
+    # les autres cubes doivent être restés à leur place (2 cm de tolérance de perception)
+    bumped = [c for c in scene["cubes"] if c is not target and find_same(final, c, max_dist=0.02) is None]
+    others = (f" Les {len(scene['cubes']) - 1} autres cubes n'ont pas bougé." if not bumped else
+              f" Attention : {', '.join(c['size'] + ' ' + c['color'] for c in bumped)} a/ont bougé de plus de 2 cm.")
     if placed:
-        ctx.log("vérification", f"réussi : {placed[0]['id']} est dans {tray['id']}")
+        ctx.log("vérification", f"réussi : {placed[0]['id']} est dans {tray['id']}"
+                                + (f" ; déplacés par mégarde : {[c['id'] for c in bumped]}" if bumped else ""))
         gap = ((placed[0]["xyz"][0] - tx) ** 2 + (placed[0]["xyz"][1] - ty) ** 2) ** 0.5
-        ctx.think(f"Vérification sur l'image du dessus : le cube est dans le plateau, à {gap * 100:.1f} cm de son centre.")
+        ctx.think(f"Contrôle final sur l'image du dessus : le cube est dans le plateau, à {gap * 100:.1f} cm de son "
+                  f"centre : la tâche est faite.{others}")
         return {"ok": True, "cube": cube, "tray": tray}
-    ctx.think("Vérification sur l'image du dessus : je ne vois pas le cube dans le plateau visé.")
+    ctx.think(f"Contrôle final sur l'image du dessus : je ne vois pas le cube dans le plateau visé.{others}")
     return {"ok": False, "cause": "le cube n'est pas dans le plateau visé après le dépôt", "cube": cube, "tray": tray}

@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from .challenges import manipulation
 from .challenges.manipulation import describe_scene
 from .config import Config
 from .run import Context, run_mission
@@ -87,6 +88,7 @@ class Noise:
     pick_fail: float = 0.15  # probabilité qu'une saisie échoue
     drop_sigma: float = 0.008  # m : écart type du point de chute par axe (~1,1 cm en distance moyenne)
     knock: float = 0.10  # probabilité de bousculer un cube voisin au dépôt
+    slip: float = 0.05  # probabilité que le cube glisse de la pince pendant le transport
 
 
 class SimContext(Context):
@@ -98,7 +100,8 @@ class SimContext(Context):
         self.sim = copy.deepcopy(scene)
         self.rng, self.noise = rng, noise or Noise()
         self.held: dict | None = None
-        self.stats = {"saisies": 0, "saisies_ratees": 0, "depots": 0, "bousculades": 0, "perceptions": 0}
+        self.stats = {"saisies": 0, "saisies_ratees": 0, "depots": 0, "bousculades": 0, "glissades": 0,
+                      "perceptions": 0}
         super().__init__(cfg, run_dir, on_event, session)
 
     def _connect(self) -> None:
@@ -146,10 +149,26 @@ class SimContext(Context):
             return target, 17.5, None
         return None, None, f"saisie impossible après {max_attempts} essais"
 
-    def drop(self, cube: dict, tray: dict, xy=None, release: float | None = None) -> None:
+    def held_fraction(self, color: str, label: str) -> float:  # caméra de pince simulée
+        return 0.30 if self.held and self.held["color"] == color else 0.08
+
+    def gripper_angle(self) -> float:
+        return 17.5 if self.held else 1.0
+
+    def drop(self, cube: dict, tray: dict, xy=None, release: float | None = None) -> bool:
         time.sleep(self.pace)
-        held, self.held = self.held, None
         x, y = xy if xy is not None else tray["xyz"][:2]
+        if self.rng.random() < self.noise.slip:  # le cube tombe quelque part entre la prise et le plateau
+            fallen, self.held = self.held, None
+            a = self.rng.uniform(0.2, 0.8)
+            fx, fy = fallen["xyz"][0] + a * (x - fallen["xyz"][0]), fallen["xyz"][1] + a * (y - fallen["xyz"][1])
+            fallen["xyz"], fallen["px"] = [fx, fy, 0.005], to_px(fx, fy)
+            self.sim["cubes"].append(fallen)
+            self.stats["glissades"] += 1
+            self.log("robot", f"simulation : le cube a glissé de la pince, tombé en ({fx:.3f}, {fy:.3f})")
+        if not manipulation.check_transport(self, cube):
+            return False
+        held, self.held = self.held, None
         x, y = x + self.rng.gauss(0, self.noise.drop_sigma), y + self.rng.gauss(0, self.noise.drop_sigma)
         held["xyz"] = [x, y, 0.005]
         held["px"] = to_px(x, y)
@@ -161,6 +180,7 @@ class SimContext(Context):
         self.sim["cubes"].append(held)
         self.stats["depots"] += 1
         self.log("robot", f"simulation : dépôt en ({x:.3f}, {y:.3f})")
+        return True
 
     def _shift(self, cube: dict, dist: float) -> None:
         a = self.rng.uniform(0, 2 * math.pi)
@@ -213,7 +233,7 @@ def conversation(cfg: Config, messages: list[str], scene: dict, seed: int = 0, n
 def main(cfg: Config, messages: list[str], scene_path: str | None, seed: int, oreus: bool, noise: float) -> int:
     rng = random.Random(seed)
     scene = load_scene(scene_path) if scene_path else random_scene(rng, orphan=False)
-    level = Noise(pick_fail=0.15 * noise, drop_sigma=0.008 * noise, knock=0.10 * noise)
+    level = Noise(pick_fail=0.15 * noise, drop_sigma=0.008 * noise, knock=0.10 * noise, slip=0.05 * noise)
     run_dir = Path(cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-simulation"
     print(f"Scène de départ : {describe_scene(scene)}\n", flush=True)
     reports, ctx = conversation(cfg, messages, scene, seed, level, oreus, run_dir=run_dir)

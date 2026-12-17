@@ -164,7 +164,12 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
   tomber (deux perceptions identiques).
 - **Vérification** : après la saisie, la caméra de pince doit montrer la couleur du cube entre les mâchoires (le bras
   n'est pas replié cube en main) ; en cas d'échec, nouvelle perception et nouvel essai (3 au plus). Après le dépôt, le
-  cube doit être dans le plateau.
+  cube doit être dans le plateau. **Contrôles à la caméra de pince** : cube levé (il faut plus de 22 % de sa couleur
+  entre les mâchoires et une pince qui ne s'est pas refermée à fond ; sur les vrais essais, 25 à 66 % et 17 à 26° cube
+  tenu, 9 à 19 % et ~2° pince vide), puis de nouveau au-dessus du plateau, avant d'ouvrir : si le cube a glissé en
+  route, la pince ne s'ouvre pas, l'agent le cherche sur la table (le cube de même sorte apparu là où il n'y avait
+  rien) et le reprend une fois. **Contrôle final** sur l'image du dessus, bras replié : le cube dans le plateau, et
+  les autres cubes restés à leur place (sinon il le signale).
   Le rapport compare la scène finale au « point évalué » du scénario (`scenarios.py`), indépendamment de l'agent.
 - **Tri multi-objets** (`challenges/tri.py`) : l'objectif est une liste de règles `{cube: critères, tray: critères}` ;
   `tray: {color: "same"}` = plateau de la couleur du cube. Chaque cube suit la première règle qui le désigne (une
@@ -185,7 +190,8 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
   ambiguë compte comme une réussite (`question_ok`).
 - **Simulation** (`dryrun.py`) : le vrai code de l'agent (compréhension, règles, questions, plan, exécution, contrôles)
   tourne sur une scène simulée ; seuls les gestes sont remplacés (saisie ratée 15 % du temps, dépôt à ~1 cm près, 10 %
-  de chances de bousculer un voisin). Un arbitre indépendant de l'agent vérifie chaque cube par son identité. Bilan
+  de chances de bousculer un voisin, 5 % de cubes qui glissent de la pince en route). Avec 25 % de glissades : toujours
+  180/180, l'agent retrouve le cube tombé (même celui désigné par « le plus à droite ») et le reprend. Un arbitre indépendant de l'agent vérifie chaque cube par son identité. Bilan
   (`dry-run --bench 30 --no-oreus`, 6 cas : S3, rangement, règle annoncée + S8, exception S7, S9 avec « laisse-le »,
   cube sans plateau + destination) : **180/180** ; avec des aléas doublés 177/180 et triplés 158/180, **jamais de
   succès annoncé à tort** (chaque échec est reconnu, cause donnée : cube impossible à saisir 3 fois). Avec l'agent

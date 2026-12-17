@@ -98,8 +98,12 @@ class Context:
     def pick(self, cube: dict, max_attempts: int = 3):
         return manipulation.pick(self, cube, max_attempts)
 
-    def drop(self, cube: dict, tray: dict, xy=None, release: float | None = None) -> None:
-        manipulation.drop(self, cube, tray, xy, release)
+    def drop(self, cube: dict, tray: dict, xy=None, release: float | None = None) -> bool:
+        return manipulation.drop(self, cube, tray, xy, release)
+
+    def gripper_angle(self) -> float | None:
+        st = self.robot.wait_settled()
+        return st["joints"]["data"]["gripper"] if st else None
 
     def park(self) -> None:
         self.robot.joints(**self.cfg.park_joints)

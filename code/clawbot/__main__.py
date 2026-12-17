@@ -53,7 +53,7 @@ def main() -> int:
         from .dryrun import Noise, bench, main as dry_run
         if args.bench:
             print(bench(cfg, args.bench, not args.no_oreus, Noise(0.15 * args.noise, 0.008 * args.noise,
-                                                                  0.10 * args.noise), args.seed, verbose=True))
+                                                                  0.10 * args.noise, 0.05 * args.noise), args.seed, verbose=True))
             return 0
         if not args.messages:
             p.error("dry-run : donner au moins un message, ou --bench N")

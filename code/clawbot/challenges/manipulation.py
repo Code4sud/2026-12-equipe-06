@@ -17,6 +17,9 @@ COLORS = {"bleu": "bleu", "rouge": "rouge", "jaune": "jaune", "vert": "vert"}
 SIZES = {"grand": "grand", "gros": "grand", "petit": "petit"}
 SHAPES = ("cube", "boule")  # « objet » ne fixe pas la forme
 OBJECT = r"\b(cube|boule|objet)\b"
+# verbes d'une consigne de saisie : avec eux, un objet au nom inconnu (« prends le stylo ») est une question, pas une erreur
+ACTION = r"\b(?:prend|attrap|saisi|depos|pose|met|plac|deplac|amen|apport|ramass|soulev|leve)\w*"
+NAMED = r"(?:\bl'|\b(?:le|la|les|un|une|ce|cet|cette)\s+)(?:(?:grand|petit)\s+)?([a-z]+)"
 
 
 class Ambiguity(Exception):
@@ -79,9 +82,12 @@ def parse(instruction: str) -> dict:
     t = canon(instruction)
     m = re.search(r"\b(sur|dans)\b", t)
     cube_txt, tray_txt = (t[:m.start()], t[m.end():]) if m else (t, "")
-    if not re.search(OBJECT, cube_txt):
-        raise Ambiguity("je ne trouve pas d'objet (cube ou boule) dans la consigne")
     goal = {"action": "place" if tray_txt else "take", "cube": _spec(cube_txt)}
+    if not re.search(OBJECT, cube_txt):
+        if not re.search(ACTION, cube_txt):
+            raise Ambiguity("je ne trouve pas d'objet (cube ou boule) dans la consigne")
+        named = re.search(NAMED, cube_txt)  # solve() demandera lequel, une fois la scène vue
+        goal["cube"]["unknown"] = named.group(1) if named else "objet"
     if tray_txt:
         if "plateau" not in tray_txt:
             raise Ambiguity("la destination n'est pas un plateau")
@@ -149,6 +155,18 @@ def select(objs: list[dict], spec: dict, what: str) -> dict:
     return cands[0]
 
 
+def precise(goal: dict, key: str, answer: str) -> dict | None:
+    """Réponse tapée à « lequel ? » (« celui de gauche », « le grand rouge ») -> objectif précisé ;
+    None si le message est une nouvelle consigne ou ne désigne rien."""
+    t = canon(answer)
+    if re.search(ACTION, t) or re.search(r"\b(sur|dans)\b", t):
+        return None
+    spec = {k: v for k, v in _spec(t).items() if not (key == "tray" and k in OBJ_ONLY)}
+    if not spec:
+        return None
+    return {**goal, key: {**{k: v for k, v in goal[key].items() if k != "unknown"}, **spec}}
+
+
 def options(cands: list[dict], objs: list[dict], what: str) -> list[dict]:
     """Une description par candidat qui le désigne seul parmi objs (couleur, taille, forme, puis côté).
     shortcut: au-delà de 3 objets identiques, ceux du milieu n'ont pas de description ; les désigner autrement si besoin."""
@@ -175,6 +193,8 @@ SIDE_TXT = {"gauche": "le plus à gauche", "droite": "le plus à droite", "milie
 
 def describe(spec: dict, what: str) -> str:
     """{'color': 'jaune', 'size': 'grand'} -> « le grand cube jaune » (pour expliquer, pas pour décider)."""
+    if spec.get("unknown"):
+        return "cet objet" if spec["unknown"] == "objet" else f"l'objet « {spec['unknown']} »"
     if what == "cube" and spec.get("shape") == "boule":
         words = ["la"] + ([spec["size"] + "e"] if spec.get("size") else []) + ["boule"] \
             + ([spec["color"]] if spec.get("color") else [])
@@ -342,6 +362,14 @@ def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> 
 
 def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
     """Comprendre -> percevoir -> planifier -> agir -> vérifier, avec reprise sur échec de saisie."""
+    if goal["cube"].get("unknown"):  # objet que la perception ne sait pas nommer : demander lequel, scène vue
+        known = {k: v for k, v in goal["cube"].items() if k != "unknown"}
+        cands = [o for o in scene["cubes"] if fits(o, known)] or scene["cubes"]
+        e = Ambiguity(f"Je ne sais pas reconnaître {describe(goal['cube'], 'cube')} : je ne vois que des cubes et des "
+                      f"boules. Lequel voulez-vous dire ? Choisissez-le ci-dessous ou situez-le (à gauche, à droite, "
+                      f"au milieu, le grand, le rouge…).")
+        e.what, e.options = "cube", options(cands, scene["cubes"], "cube")
+        raise e
     cube = select(scene["cubes"], goal["cube"], "cube")
     tray = select(scene["trays"], goal["tray"], "plateau") if goal["action"] == "place" else None
     ctx.log("décision", f"cube visé : {cube['id']} en {cube['xyz']}" + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))

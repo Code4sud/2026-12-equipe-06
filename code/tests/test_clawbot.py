@@ -512,3 +512,33 @@ def test_options_name_each_candidate_alone():
     assert opts == [{"color": "rouge", "size": "grand"}, {"color": "rouge", "size": "petit", "side": "gauche"},
                     {"color": "rouge", "size": "petit", "side": "droite"}]
     assert [select(objs, o, "cube") for o in opts] == objs[:3]
+
+
+def test_unknown_object_asks_which_one_after_looking(tmp_path):
+    """« Prends le stylo » : l'agent ne sait pas ce qu'est un stylo ; il regarde la table, demande lequel en proposant
+    les objets vus, sans rien saisir, puis accepte un clic ou une précision spatiale tapée (« celui de gauche »)."""
+    import random
+    from clawbot import dryrun
+    scene = dryrun.random_scene(random.Random(3), n_cubes=(4, 5))
+    tray = scene["trays"][0]["color"]
+    msg = f"Dépose le stylo sur le plateau {tray}."
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), [msg], scene, oreus=False, run_dir=tmp_path / "a")
+    assert "stylo" in reps[0]["question"] and len(reps[0]["choices"]) >= 2 and ctx.stats["saisies"] == 0
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), [msg, reps[0]["choices"][0]], scene, oreus=False,
+                                    run_dir=tmp_path / "b")
+    assert reps[1]["ok"] and ctx.stats["depots"] == 1
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), [msg, "celui le plus à gauche"], scene, oreus=False,
+                                    run_dir=tmp_path / "c")
+    assert reps[1]["ok"] and ctx.stats["depots"] == 1
+
+
+def test_unknown_object_parse_and_typed_answer():
+    from clawbot.challenges import parse
+    from clawbot.challenges.manipulation import Ambiguity, precise
+    assert parse("Dépose la grosse pyramide rouge sur le plateau bleu")["cube"] == \
+        {"size": "grand", "color": "rouge", "unknown": "pyramide"}
+    with pytest.raises(Ambiguity):
+        parse("Bonjour")  # sans verbe de saisie : pas une consigne, pas de bras
+    goal = {"action": "place", "cube": {"unknown": "stylo"}, "tray": {"color": "bleu"}}
+    assert precise(goal, "cube", "celui de gauche")["cube"] == {"side": "gauche"}
+    assert precise(goal, "cube", "Prends le cube bleu") is None  # nouvelle consigne, pas une réponse

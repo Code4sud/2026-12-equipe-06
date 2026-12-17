@@ -12,7 +12,7 @@ from .api import APIError, RobotAPI
 from .calibration import Calibration
 from . import challenges
 from .challenges import autonomie, manipulation, tri
-from .challenges.manipulation import Ambiguity, canon, describe, describe_scene, fits, same_sort, select
+from .challenges.manipulation import Ambiguity, canon, describe, describe_scene, precise, fits, same_sort, select
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
@@ -56,6 +56,11 @@ class Context:
                     self.think(f"Vous avez choisi {c['label'].lower()} : je reprends la consigne "
                                f"« {pending['consigne']} » avec cet objet.")
                     return c["goal"]
+            goal = pending.get("partial") and precise(pending["partial"], pending["key"], consigne)
+            if goal:
+                self.think(f"Je lis « {consigne} » comme la précision demandée : je reprends la consigne "
+                           f"« {pending['consigne']} » avec {describe(goal[pending['key']], pending['what'])}.")
+                return goal
             goal = autonomie.answer(pending, consigne)
             if goal:
                 self.think(f"Je lis ce message comme la réponse à ma question ; je reprends la consigne en attente "
@@ -64,6 +69,15 @@ class Context:
             messages = [SHAPES_PROMPT, {"role": "user", "content": pending["consigne"]},
                         {"role": "assistant", "content": json.dumps({"question": pending["question"]}, ensure_ascii=False)},
                         {"role": "user", "content": consigne}]
+        else:
+            try:  # objet au nom inconnu (« prends le stylo ») : demander lequel après avoir vu la scène, pas avant
+                goal = challenges.parse(consigne)
+                if goal.get("cube", {}).get("unknown"):
+                    self.think(f"La consigne parle de {describe(goal['cube'], 'cube')}, que je ne sais pas reconnaître : "
+                               f"je regarde la table pour vous proposer les objets que je vois.")
+                    return goal
+            except Ambiguity:
+                pass
         if self.oreus:
             self.think("Je confie la lecture de la consigne à l'agent Oreus, qui la traduit en objectif structuré."
                        + (" Il reçoit aussi ma question précédente et la consigne en attente." if pending else ""))
@@ -249,13 +263,14 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
                 if not report["ok"]:
                     report["cause"] = result.get("cause") or "la scène finale ne correspond pas au point évalué"
     except Ambiguity as e:
-        choices = []
+        choices, partial = [], {}
         key = {"cube": "cube", "plateau": "tray"}.get(getattr(e, "what", None))
-        if goal and key in goal:  # objet ambigu ou introuvable : une réponse cliquable par objet visible
+        if goal and key in goal:  # objet ambigu, inconnu ou introuvable : une réponse cliquable par objet visible
             choices = [{"label": describe(o, e.what)[0].upper() + describe(o, e.what)[1:], "goal": {**goal, key: o}}
                        for o in e.options]
+            partial = {"partial": goal, "key": key, "what": e.what}  # pour une réponse tapée (« celui de gauche »)
         ctx.session.pending = {"consigne": consigne, "question": str(e), "goal": getattr(e, "goal", None),
-                               "missing": getattr(e, "missing", None), "choices": choices}
+                               "missing": getattr(e, "missing", None), "choices": choices, **partial}
         report["choices"] = [c["label"] for c in choices]
         asked_ok = bool(sc and consigne == sc["consigne"] and sc["attendu"].get("question_ok"))
         report.update(ok=asked_ok, question=str(e))

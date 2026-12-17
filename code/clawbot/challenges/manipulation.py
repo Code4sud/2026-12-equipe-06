@@ -12,6 +12,7 @@ import unicodedata
 import numpy as np
 
 from ..perception import point_in_tray
+from ..robot import MotionError
 
 COLORS = {"bleu": "bleu", "rouge": "rouge", "jaune": "jaune", "vert": "vert"}
 SIZES = {"grand": "grand", "gros": "grand", "petit": "petit"}
@@ -332,6 +333,9 @@ GRASP_HEIGHT = 0.020   # pointe 2 cm au-dessus de la surface : les mâchoires de
                        # plus bas, elles touchent la table et MoveIt refuse ensuite tout mouvement (départ en collision)
 JAW_OFFSET = 0.004     # demi-épaisseur de la mâchoire fixe : du repère pointe à sa face de serrage
 APPROACH = 0.05        # marge d'approche au-dessus de l'objet
+# près de la base, la pince verticale ne monte pas si haut (poignet en butée) : marges de repli, la plus basse
+# laisse encore ~1 cm entre le bas des mâchoires (~1,6 cm sous la pointe) et le dessus de l'objet
+APPROACH_FALLBACK = (0.04, 0.03, 0.025)
 RELEASE_GAP = 0.006    # le cube est lâché quelques mm au-dessus du plateau
 HELD_MIN = 0.22        # part minimale de la couleur du cube entre les mâchoires (caméra de pince)
 # shortcut: écart des mâchoires pince ouverte (gripper_open = 60°), extrapolé des angles mesurés cube tenu
@@ -350,6 +354,32 @@ def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
     tip = np.array(center_xy) - open_dir * (side / 2 + JAW_OFFSET)
     q, _ = rb.plan(tip[0], tip[1], z_tip, yaw)
     return q
+
+
+def above_pose(rb, center_xy, z_top: float, side: float, yaw: float) -> tuple[dict, dict | None]:
+    """Pose d'approche au-dessus de l'objet, et pose de passage en hauteur quand l'approche a dû descendre.
+
+    Approche : APPROACH si atteignable, sinon la plus haute marge de repli atteignable. Dans ce cas (près de la base,
+    poignet en butée) l'objet tenu passerait bas au-dessus de ses voisins : la pose de passage remet la pointe à
+    APPROACH en l'écartant de la base juste assez pour l'atteindre (None si rien n'est atteignable)."""
+    for margin in (APPROACH, *APPROACH_FALLBACK):
+        try:
+            q = jaw_pose(rb, center_xy, z_top + margin, side, yaw)
+            break
+        except MotionError as e:
+            err = e
+    else:
+        raise err
+    if margin == APPROACH:
+        return q, None
+    tip = rb.kin.frame(q)[0][:2]
+    out = tip / max(np.linalg.norm(tip), 1e-6)  # la base est à l'origine du repère robot
+    for shift in (0.01, 0.02, 0.03, 0.05):
+        try:
+            return q, rb.plan(*(tip + out * shift), z_top + APPROACH, yaw)[0]
+        except MotionError:
+            pass
+    return q, None
 
 
 def move_steps(cube: dict, tray: dict | None = None) -> list[str]:
@@ -401,7 +431,7 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
         # la fixe et serrée entre elles ; un cube, lui, ne roule pas : la mâchoire fixe longe une face
         width = OPEN_GAP if cube.get("shape") == "boule" else side
         q_grasp = jaw_pose(rb, (x, y), cfg.z_table + GRASP_HEIGHT, width, yaw)
-        q_above = jaw_pose(rb, (x, y), z_top + APPROACH, width, yaw)
+        q_above, q_high = above_pose(rb, (x, y), z_top, width, yaw)
         ctx.log("plan", f"essai {attempt} : saisie du cube centré en ({x:.3f}, {y:.3f}), mâchoires à {yaw:.0f}°")
         size = f"{cube['height_mm']:.0f} mm de diamètre" if cube.get("shape") == "boule" else f"{side * 1000:.0f} mm de côté"
         ctx.think(f"{'Premier essai' if attempt == 1 else f'Essai {attempt}'} : {the(cube)} ({size}) est à "
@@ -418,6 +448,8 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
         held, frac, empty = holds(ctx, cube, angle, f"pince après saisie et levée (essai {attempt})")
         if held:
             ctx.log("vérification", "saisie réussie : le cube est entre les mâchoires")
+            if q_high:  # approche basse près de la base : on remonte avant le transport, à l'écart des voisins
+                rb.go(q_high, "cube levé plus haut, écarté de la base :")
             ctx.think(f"Bras levé, la caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en "
                       f"faut plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens {the(cube)}.")
             return cube, angle, None
@@ -452,13 +484,17 @@ def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> 
     tz = tray["xyz"][2]
     yaw = -tray["angle_deg"] % 90
     q_drop = jaw_pose(rb, (tx, ty), tz + GRASP_HEIGHT + RELEASE_GAP, side, yaw)
-    q_above = jaw_pose(rb, (tx, ty), tz + side + APPROACH, side, yaw)
+    q_above, q_high = above_pose(rb, (tx, ty), tz + side, side, yaw)
+    if q_high:  # plateau près de la base : on arrive en hauteur avant de descendre à l'approche basse
+        rb.go(q_high, "au-dessus du plateau, en hauteur :")
     rb.go(q_above, "au-dessus du plateau :")
     if not check_transport(ctx, cube):
         return False
     rb.go(q_drop, "dépôt :")
     rb.gripper(cfg.gripper_open if release is None else release)
     rb.go(q_above, "dégagement :")
+    if q_high:
+        rb.go(q_high, "dégagement en hauteur :")
     return True
 
 

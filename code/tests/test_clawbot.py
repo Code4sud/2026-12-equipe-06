@@ -615,23 +615,29 @@ def test_sort_defers_failed_pick_to_the_end(tmp_path, monkeypatch, failure):
     assert ctx.stats["perceptions"] == 3  # scène de départ, contrôle final, contrôle après la reprise
 
 
-def test_ball_is_centered_between_both_jaws():
-    """Saisie : une boule est centrée entre les mâchoires ouvertes, un cube a sa face contre la mâchoire fixe."""
+def test_ball_grasp_beside_fixed_jaw_below_equator():
+    """Saisie : une boule a la mâchoire fixe à BALL_GAP d'elle, la pointe sous son équateur et la pince fermée juste
+    au-delà du contact ; un cube a sa face contre la mâchoire fixe, pointe à GRASP_HEIGHT, pince fermée à fond."""
     import numpy as np
     from types import SimpleNamespace
     from clawbot.challenges import manipulation as m
     from clawbot.config import Config
-    goes = []
-    rb = SimpleNamespace(plan=lambda x, y, z, yaw=None: ({"x": x, "y": y}, np.eye(3)),  # x local = x robot
-                         go=lambda q, label="": goes.append(q), gripper=lambda angle: 25.0)
-    ctx = SimpleNamespace(cfg=Config(), robot=rb, log=lambda *a, **k: None, think=lambda *a: None,
+    cfg, goes, closes = Config(), [], []
+    rb = SimpleNamespace(plan=lambda x, y, z, yaw=None: ({"x": x, "y": y, "z": z}, np.eye(3)),  # x local = x robot
+                         go=lambda q, label="": goes.append(q), gripper=lambda angle: closes.append(angle) or 25.0)
+    ctx = SimpleNamespace(cfg=cfg, robot=rb, log=lambda *a, **k: None, think=lambda *a: None,
                           held_fraction=lambda color, label: 0.5)
-    for shape, half in (("boule", m.OPEN_GAP / 2), ("cube", Config().cube_large / 2)):
-        goes.clear()
-        obj = {"shape": shape, "size": "grand", "color": "rouge", "xyz": [0.2, 0.0, 0.03], "yaw_img_deg": 0.0,
-               "height_mm": 35.0}
+    for shape, size, d, offset, height, close in (
+            ("boule", "grand", 33.0, 0.0165 + m.BALL_GAP, 0.0165 - m.BALL_BELOW_EQUATOR, 23.0),
+            ("boule", "petit", 23.0, 0.0115 + m.BALL_GAP, m.BALL_FLOOR, 15.0),  # équateur sous le plancher MoveIt
+            ("cube", "grand", 35.0, cfg.cube_large / 2, m.GRASP_HEIGHT, cfg.gripper_closed)):
+        goes.clear(), closes.clear()
+        obj = {"shape": shape, "size": size, "color": "rouge", "xyz": [0.2, 0.0, 0.03], "yaw_img_deg": 0.0,
+               "height_mm": d}
         assert m.pick(ctx, obj)[0] is obj
-        assert abs(goes[1]["x"] - (0.2 + half + m.JAW_OFFSET)) < 1e-9, (shape, goes[1])  # position de saisie
+        assert abs(goes[1]["x"] - (0.2 + offset + m.JAW_OFFSET)) < 1e-9, (shape, goes[1])  # position de saisie
+        assert abs(goes[1]["z"] - (cfg.z_table + height)) < 1e-9, (shape, goes[1])
+        assert closes[-1] == close, (shape, closes)
 
 
 def test_labels_agree_in_gender():

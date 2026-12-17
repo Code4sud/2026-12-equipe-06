@@ -329,8 +329,8 @@ def find_same(scene: dict, cube: dict, max_dist: float = 0.03) -> dict | None:
 
 
 # géométrie de prise (m) : la pointe donnée par la cinématique est le bout de la mâchoire FIXE
-GRASP_HEIGHT = 0.020   # pointe 2 cm au-dessus de la surface : les mâchoires descendent ~1,6 cm plus bas ;
-                       # plus bas, elles touchent la table et MoveIt refuse ensuite tout mouvement (départ en collision)
+GRASP_HEIGHT = 0.020   # pointe 2 cm au-dessus de la surface ; la mâchoire mobile fermée descend plus bas que la fixe :
+                       # sous ~1,2 cm, MoveIt la voit dans la table et refuse ensuite tout mouvement (départ en collision)
 JAW_OFFSET = 0.004     # demi-épaisseur de la mâchoire fixe : du repère pointe à sa face de serrage
 APPROACH = 0.05        # marge d'approche au-dessus de l'objet
 # près de la base, la pince verticale ne monte pas si haut (poignet en butée) : marges de repli, la plus basse
@@ -338,9 +338,23 @@ APPROACH = 0.05        # marge d'approche au-dessus de l'objet
 APPROACH_FALLBACK = (0.04, 0.03, 0.025)
 RELEASE_GAP = 0.006    # le cube est lâché quelques mm au-dessus du plateau
 HELD_MIN = 0.22        # part minimale de la couleur du cube entre les mâchoires (caméra de pince)
-# shortcut: écart des mâchoires pince ouverte (gripper_open = 60°), extrapolé des angles mesurés cube tenu
-# (25 mm -> 17,5°, 35 mm -> 25,5°) ; à mesurer sur la sandbox si les boules sont manquées d'un côté
-OPEN_GAP = 0.070
+# boules (mesuré sur la sandbox) : seule la mâchoire droite bouge. Centrée entre les mâchoires ouvertes, la boule
+# roulait ~2,5 cm devant elle ; serrée jusqu'à 0°, elle était éjectée au levage ; à 2 cm, la mâchoire fixe ne
+# touchait que sa calotte et la chassait vers le bas
+BALL_GAP = 0.004       # jeu entre la mâchoire fixe et la boule à la descente (2 mm : la mâchoire la heurte)
+BALL_BELOW_EQUATOR = 0.003  # pointe sous l'équateur : les mâchoires serrent la boule, pas sa calotte
+BALL_FLOOR = 0.012     # pointe la plus basse : plus bas, pince fermée, MoveIt la voit dans la table et refuse de lever
+BALL_CONTACT = {"petit": 17.0, "grand": 25.0}  # angle où la mâchoire droite bute sur la boule
+BALL_SQUEEZE = 2.0     # degrés de fermeture au-delà du contact : assez pour tenir, pas pour éjecter
+BALL_HELD_MIN = 0.12   # part de couleur d'une boule tenue : petite ~17 %, grande ~35-40 % (mesuré)
+
+
+def grip(obj: dict, cfg) -> tuple[float, float, float]:
+    """(largeur passée à jaw_pose, hauteur de la pointe au-dessus de la surface, angle de fermeture) pour l'objet."""
+    if obj.get("shape") == "boule":
+        r = obj["height_mm"] / 2000
+        return 2 * (r + BALL_GAP), max(BALL_FLOOR, r - BALL_BELOW_EQUATOR), BALL_CONTACT[obj["size"]] - BALL_SQUEEZE
+    return (cfg.cube_large if obj["size"] == "grand" else cfg.cube_small), GRASP_HEIGHT, cfg.gripper_closed
 
 
 def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
@@ -399,10 +413,16 @@ def the(obj: dict) -> str:
 def holds(ctx, cube: dict, angle: float | None, label: str) -> tuple[bool, float, bool]:
     """Caméra de pince et angle des mâchoires : le cube est-il entre les mâchoires ? Rend (tenu, part de couleur, vide)."""
     frac = ctx.held_fraction(cube["color"], label)
-    empty = angle is not None and angle < 3.0  # pince refermée à fond = rien entre les mâchoires
+    # pince arrivée à sa consigne = rien ne l'a arrêtée entre les mâchoires (une boule l'arrête au contact)
+    empty = angle is not None and angle < grip(cube, ctx.cfg)[2] + (1.0 if cube.get("shape") == "boule" else 3.0)
     ctx.log("saisie", f"{label} : angle de pince {angle if angle is None else round(angle, 1)}°, "
                       f"{frac:.0%} de {cube['color']} entre les mâchoires")
-    return frac > HELD_MIN and not empty, frac, empty
+    return frac > held_min(cube) and not empty, frac, empty
+
+
+def held_min(obj: dict) -> float:
+    """Part minimale de la couleur entre les mâchoires : une petite boule tenue n'en montre que ~17 % (mesuré)."""
+    return BALL_HELD_MIN if obj.get("shape") == "boule" else HELD_MIN
 
 
 def check_transport(ctx, cube: dict) -> bool:
@@ -423,26 +443,28 @@ def check_transport(ctx, cube: dict) -> bool:
 def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | None, str | None]:
     """Saisit le cube, contrôle par la caméra de pince, reprend sur échec. Rend (cube tenu, angle de pince, cause)."""
     cfg, rb = ctx.cfg, ctx.robot
-    side = cfg.cube_large if cube["size"] == "grand" else cfg.cube_small
     for attempt in range(1, max_attempts + 1):
         x, y, z_top = cube["xyz"]
         yaw = -cube["yaw_img_deg"] % 90  # image -> robot : les axes sont échangés et inversés
-        # une boule roule dès qu'une mâchoire la touche : centrée entre les deux, elle est poussée par la mobile contre
-        # la fixe et serrée entre elles ; un cube, lui, ne roule pas : la mâchoire fixe longe une face
-        width = OPEN_GAP if cube.get("shape") == "boule" else side
-        q_grasp = jaw_pose(rb, (x, y), cfg.z_table + GRASP_HEIGHT, width, yaw)
+        # un cube : la mâchoire fixe longe une face ; une boule : la mâchoire fixe à BALL_GAP d'elle, la mobile la
+        # pousse à peine avant de la serrer (voir grip)
+        width, height, close = grip(cube, cfg)
+        ball = cube.get("shape") == "boule"
+        q_grasp = jaw_pose(rb, (x, y), cfg.z_table + height, width, yaw)
         q_above, q_high = above_pose(rb, (x, y), z_top, width, yaw)
         ctx.log("plan", f"essai {attempt} : saisie du cube centré en ({x:.3f}, {y:.3f}), mâchoires à {yaw:.0f}°")
-        size = f"{cube['height_mm']:.0f} mm de diamètre" if cube.get("shape") == "boule" else f"{side * 1000:.0f} mm de côté"
+        size = f"{cube['height_mm']:.0f} mm de diamètre" if ball else f"{width * 1000:.0f} mm de côté"
         ctx.think(f"{'Premier essai' if attempt == 1 else f'Essai {attempt}'} : {the(cube)} ({size}) est à "
                   f"{x * 100:.1f} cm devant et {y * 100:+.1f} cm de côté. J'oriente les mâchoires à {yaw:.0f}°"
-                  + (", je la centre entre les deux mâchoires ouvertes pour qu'elles la serrent ensemble sans "
-                     "qu'elle roule, " if cube.get("shape") == "boule" else " sur ses faces, ")
-                  + f"j'approche par le dessus puis je descends à {GRASP_HEIGHT * 100:.0f} cm de la table pour ne pas la toucher.")
+                  + (f", je pose la mâchoire fixe à {BALL_GAP * 1000:.0f} mm d'elle pour que la mobile ne la fasse pas "
+                     f"rouler, je descends la pointe à {height * 1000:.0f} mm de la table, sous son équateur, et je ne "
+                     f"ferme qu'à {close:.0f}° pour la serrer sans l'éjecter." if ball else
+                     f" sur ses faces, j'approche par le dessus puis je descends à {height * 100:.0f} cm de la table "
+                     f"pour ne pas la toucher."))
         rb.gripper(cfg.gripper_open)
         rb.go(q_above, "au-dessus du cube :")
         rb.go(q_grasp, "en position de saisie :")
-        angle = rb.gripper(cfg.gripper_closed)
+        angle = rb.gripper(close)
         rb.go(q_above, "cube levé :")
         # vérification par la caméra de pince, cube levé : on ne replie PAS le bras cube en main (il accroche le rebord)
         held, frac, empty = holds(ctx, cube, angle, f"pince après saisie et levée (essai {attempt})")
@@ -451,7 +473,7 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
             if q_high:  # approche basse près de la base : on remonte avant le transport, à l'écart des voisins
                 rb.go(q_high, "cube levé plus haut, écarté de la base :")
             ctx.think(f"Bras levé, la caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en "
-                      f"faut plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens {the(cube)}.")
+                      f"faut plus de {held_min(cube):.0%}) et la pince ne s'est pas refermée à fond : je tiens {the(cube)}.")
             return cube, angle, None
         last = attempt == max_attempts
         ctx.log("vérification", "saisie ratée" + ("" if last else " : nouvelle perception de la scène"))
@@ -479,12 +501,12 @@ def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> 
     release : angle d'ouverture au lâcher ; une ouverture modérée évite de heurter les cubes voisins.
     Rend False, sans ouvrir, si la caméra de pince montre que le cube a glissé pendant le transport."""
     cfg, rb = ctx.cfg, ctx.robot
-    side = cfg.cube_large if cube["size"] == "grand" else cfg.cube_small
+    width, height, _ = grip(cube, cfg)  # même hauteur de pointe qu'à la saisie : l'objet arrive à RELEASE_GAP du fond
     tx, ty = xy if xy is not None else tray["xyz"][:2]
     tz = tray["xyz"][2]
     yaw = -tray["angle_deg"] % 90
-    q_drop = jaw_pose(rb, (tx, ty), tz + GRASP_HEIGHT + RELEASE_GAP, side, yaw)
-    q_above, q_high = above_pose(rb, (tx, ty), tz + side, side, yaw)
+    q_drop = jaw_pose(rb, (tx, ty), tz + height + RELEASE_GAP, width, yaw)
+    q_above, q_high = above_pose(rb, (tx, ty), tz + width, width, yaw)
     if q_high:  # plateau près de la base : on arrive en hauteur avant de descendre à l'approche basse
         rb.go(q_high, "au-dessus du plateau, en hauteur :")
     rb.go(q_above, "au-dessus du plateau :")

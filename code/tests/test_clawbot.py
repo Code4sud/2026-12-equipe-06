@@ -577,7 +577,8 @@ def test_action_plan_is_listed_then_checked(tmp_path):
     scene = dryrun.random_scene(random.Random(4), n_cubes=(3, 4))
     events = []
     reps, _ = dryrun.conversation(_sim_cfg(tmp_path), ["Range les cubes sur les plateaux de même couleur."], scene,
-                                  seed=4, oreus=False, run_dir=tmp_path / "a", on_event=events.append)
+                                  seed=4, noise=dryrun.Noise(0, 0, 0, 0), oreus=False, run_dir=tmp_path / "a",
+                                  on_event=events.append)
     plans = [e["steps"] for e in events if e["kind"] == "étapes"]
     first_moves = next(p for p in plans if any(s["label"].startswith("Saisir") for s in p))
     assert [s["label"] for s in first_moves[:3]] == ["Comprendre la consigne", "Observer la scène",
@@ -585,3 +586,49 @@ def test_action_plan_is_listed_then_checked(tmp_path):
     assert first_moves[-1]["label"] == "Vérifier le résultat" and len(first_moves) % 3 == 1
     assert any(s["state"] == "doing" for p in plans[1:-1] for s in p)  # coché au fil de l'eau, pas seulement à la fin
     assert reps[0]["ok"] and {s["state"] for s in plans[-1]} <= {"done", "skipped"}
+
+
+@pytest.mark.parametrize("failure", ["saisie ratée", "erreur de mouvement"])
+def test_sort_defers_failed_pick_to_the_end(tmp_path, monkeypatch, failure):
+    """Tri : un objet raté (ou dont le mouvement est refusé) est laissé, les autres sont rangés sans nouvelle capture,
+    puis il est repris à la fin."""
+    import random
+    from clawbot import dryrun
+    from clawbot.robot import MotionError
+    pick, calls = dryrun.SimContext.pick, []
+
+    def flaky(self, cube, max_attempts=3):
+        calls.append(cube["xyz"][:2])  # les ids changent à chaque perception : on suit les positions
+        if len(calls) == 1:  # la toute première saisie échoue
+            if failure == "erreur de mouvement":
+                raise MotionError("point hors d'atteinte (test)")
+            return None, None, "saisie ratée (test)"
+        return pick(self, cube, max_attempts)
+    monkeypatch.setattr(dryrun.SimContext, "pick", flaky)
+    scene = dryrun.random_scene(random.Random(4), n_cubes=(4, 4))
+    events = []
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), ["Range les cubes sur les plateaux de même couleur."], scene,
+                                    seed=4, noise=dryrun.Noise(0, 0, 0, 0), oreus=False, run_dir=tmp_path / "a",
+                                    on_event=events.append)
+    assert reps[0]["ok"] and len(calls) >= 3
+    assert calls[-1] == calls[0] and calls[0] not in calls[1:-1]  # repris en dernier, après tous les autres
+    assert ctx.stats["perceptions"] == 3  # scène de départ, contrôle final, contrôle après la reprise
+
+
+def test_ball_is_centered_between_both_jaws():
+    """Saisie : une boule est centrée entre les mâchoires ouvertes, un cube a sa face contre la mâchoire fixe."""
+    import numpy as np
+    from types import SimpleNamespace
+    from clawbot.challenges import manipulation as m
+    from clawbot.config import Config
+    goes = []
+    rb = SimpleNamespace(plan=lambda x, y, z, yaw=None: ({"x": x, "y": y}, np.eye(3)),  # x local = x robot
+                         go=lambda q, label="": goes.append(q), gripper=lambda angle: 25.0)
+    ctx = SimpleNamespace(cfg=Config(), robot=rb, log=lambda *a, **k: None, think=lambda *a: None,
+                          held_fraction=lambda color, label: 0.5)
+    for shape, half in (("boule", m.OPEN_GAP / 2), ("cube", Config().cube_large / 2)):
+        goes.clear()
+        obj = {"shape": shape, "size": "grand", "color": "rouge", "xyz": [0.2, 0.0, 0.03], "yaw_img_deg": 0.0,
+               "height_mm": 35.0}
+        assert m.pick(ctx, obj)[0] is obj
+        assert abs(goes[1]["x"] - (0.2 + half + m.JAW_OFFSET)) < 1e-9, (shape, goes[1])  # position de saisie

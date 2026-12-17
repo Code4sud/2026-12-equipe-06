@@ -6,6 +6,9 @@ export interface LogEntry {
   detail: string;
   /** Oreus tokens really consumed by this step (usage.total_tokens), when it called the agent */
   tokens?: number;
+  /** of which prompt (usage.prompt_tokens) and completion (usage.completion_tokens) */
+  tokens_in?: number;
+  tokens_out?: number;
 }
 
 export interface RunResult {

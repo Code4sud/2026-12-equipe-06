@@ -93,8 +93,8 @@ def to_entry(e: dict) -> dict:
     if e["kind"] == "erreur":  # trace Python : seule la dernière ligne parle à l'opérateur
         detail = detail.strip().splitlines()[-1]
     entry = {"ts": e["t"], "event": EVENT_OF.get(e["kind"], e["kind"]), "detail": detail}
-    if e.get("tokens"):  # tokens Oreus réellement consommés par cette étape
-        entry["tokens"] = e["tokens"]
+    if e.get("tokens"):  # tokens Oreus réellement consommés par cette étape (total, entrée, sortie)
+        entry.update({k: e.get(k, 0) for k in ("tokens", "tokens_in", "tokens_out")})
     return entry
 
 

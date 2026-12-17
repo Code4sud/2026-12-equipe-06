@@ -1,5 +1,5 @@
 import type { RobotState } from "../lib/types";
-import { formatTokens, type ComputeSummary } from "../lib/telemetry";
+import { formatEur, formatTokens, formatWh, type ComputeSummary } from "../lib/telemetry";
 
 interface StatsPanelProps {
   robot: RobotState | null;
@@ -84,6 +84,14 @@ export function StatsPanel({ robot, compute, online }: StatsPanelProps) {
           <div className="stat-row">
             <span className="stat-row__key">Appels à l'agent Oreus</span>
             <span className="stat-row__val">{compute.oreusCalls}</span>
+          </div>
+          <div className="stat-row" title="Tarif public Mistral Small 4 : 0,15 par million de tokens en entrée, 0,60 en sortie">
+            <span className="stat-row__key">Coût de la conversation (estimé)</span>
+            <span className="stat-row__val">{formatEur(compute.totalEur)}</span>
+          </div>
+          <div className="stat-row" title="Méthode EcoLogits, GPU seuls : estimation basse">
+            <span className="stat-row__key">Énergie de la conversation (estimée)</span>
+            <span className="stat-row__val">{formatWh(compute.totalWh)}</span>
           </div>
           <div className="stat-row">
             <span className="stat-row__key">Perceptions</span>

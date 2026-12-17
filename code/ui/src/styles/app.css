@@ -627,7 +627,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @media (prefers-reduced-motion: reduce) {
   .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
   .layout { transition: none; }
-  .drawer-toggle, .drawer-toggle svg { transition: none; }
+  .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }
 }
 
 .modal__head {
@@ -664,6 +664,26 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   cursor: pointer;
 }
 .modal__close:hover { color: var(--text); border-color: var(--border-strong); }
+
+/* ---------- shared pill controls ----------
+   Icon buttons, journal toggle, modal close and suggestion chips share the
+   drawer tab's interaction language: same transition, a pressed state, a
+   disabled state, and an expanded state that does not look like hover. */
+.iconbtn,
+.reasoning__toggle,
+.modal__close,
+.suggestion {
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+.iconbtn:active:not(:disabled),
+.reasoning__toggle:active:not(:disabled),
+.modal__close:active:not(:disabled),
+.suggestion:active:not(:disabled) { background: var(--surface-2); }
+.reasoning__toggle[aria-expanded="true"] { color: var(--accent); border-color: var(--border-strong); }
+.iconbtn:disabled,
+.reasoning__toggle:disabled,
+.modal__close:disabled,
+.suggestion:disabled { color: var(--faint); border-color: var(--border); cursor: default; }
 
 .modal__view {
   min-height: 0;

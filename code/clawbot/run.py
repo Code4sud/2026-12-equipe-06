@@ -12,8 +12,8 @@ from .api import APIError, RobotAPI
 from .calibration import Calibration
 from . import challenges
 from .challenges import autonomie, manipulation, tri
-from .challenges.manipulation import (MANUAL, SELECTION_MODES, Ambiguity, canon, describe, describe_scene, fits,
-                                      noun, precise, same_sort, select)
+from .challenges.manipulation import (MANUAL, SELECTION_MODES, Ambiguity, canon, choice_card, choice_goal, describe,
+                                      describe_scene, fits, noun, precise, same_sort, select)
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
@@ -30,7 +30,8 @@ class Context:
         self.dir = run_dir
         run_dir.mkdir(parents=True, exist_ok=True)
         self.events: list[dict] = []
-        self.steps: list[dict] = []  # plan d'action : {"label", "state"} (voir step())
+        self.steps: list[dict] = []  # plan d'action : {"label", "state", "detail"?} (voir step())
+        self.last_trays: list[dict] = []  # plateaux de la scène de référence : « déjà dans le plateau bleu »
         self.n_obs = 0
         self.oreus = None
         if cfg.oreus_api_key:  # même client HTTP que la sandbox : appels journalisés dans api.jsonl, retries sur 5xx
@@ -46,18 +47,32 @@ class Context:
         if self.calib is None:
             raise RuntimeError(f"pas de calibration ({self.cfg.calibration_file}) : lancer d'abord `python -m clawbot calibrate`")
 
-    def understand(self, consigne: str) -> dict:
+    def understand(self, consigne: str, selection: list[str] | None = None) -> dict:
         """Consigne -> objectif : agent Oreus si configuré (réponse validée), sinon analyse par règles.
 
         Si l'agent avait posé une question, le message est d'abord lu comme sa réponse : il complète la consigne en
-        attente (l'agent Oreus reçoit l'échange entier)."""
+        attente (l'agent Oreus reçoit l'échange entier).
+        selection : identifiants réels des objets choisis sur les cartes de la question en attente ; la consigne
+        reprend avec eux, sans être relue."""
         pending, self.session.pending = self.session.pending, None
         messages = [SHAPES_PROMPT, {"role": "user", "content": consigne}]
+        self.resumed = False
+        if pending and selection:
+            goal = selected_goal(pending, selection)
+            labels = [c["label"].lower() for c in pending["choices"] if c.get("id") in selection]
+            self.resumed = True
+            self.think(f"Vous avez choisi {' et '.join(labels)} ({', '.join(selection)}) : je reprends la consigne "
+                       f"« {pending['consigne']} » avec {'ces objets' if len(selection) > 1 else 'cet objet'}, "
+                       f"sans la relire.")
+            return goal
+        if selection:
+            raise Ambiguity("Cette sélection ne répond plus à aucune question en attente : redonnez-moi la consigne.")
         if pending:
             for c in pending.get("choices") or []:  # clic sur un des choix proposés (ou son libellé retapé)
                 if canon(c["label"]).strip(" .") == canon(consigne).strip(" ."):
                     self.think(f"Vous avez choisi {c['label'].lower()} : je reprends la consigne "
                                f"« {pending['consigne']} » avec cet objet.")
+                    self.resumed = True
                     return c["goal"]
             goal = pending.get("partial") and precise(pending["partial"], pending["key"], consigne)
             if goal:
@@ -121,14 +136,16 @@ class Context:
         self.log("raisonnement", msg)
 
     # plan d'action montré à l'opérateur : une liste d'étapes cochées au fil de la mission
-    STEP_STATES = ("todo", "doing", "done", "failed", "skipped")
+    # interrupted : étape en cours quand la mission s'est arrêtée sans échouer (question posée à l'opérateur) ;
+    # cancelled : étape jamais lancée parce que la mission s'est arrêtée avant (question ou échec)
+    STEP_STATES = ("todo", "doing", "done", "failed", "skipped", "interrupted", "cancelled")
 
     def plan_steps(self, *labels: str) -> None:
         """Ajoute des étapes à faire à la fin du plan d'action."""
         self.steps += [{"label": label, "state": "todo"} for label in labels]
         self.publish_steps()
 
-    def step(self, label: str, state: str = "doing") -> None:
+    def step(self, label: str, state: str = "doing", detail: str | None = None) -> None:
         """Passe la première étape encore ouverte de ce libellé à `state` ; l'étape en cours, si c'en est une autre,
         est cochée. Une étape absente (reprise après un échec) est insérée après la dernière étape entamée."""
         assert state in self.STEP_STATES, state
@@ -141,6 +158,8 @@ class Context:
             if s is not target and s["state"] == "doing":
                 s["state"] = "done"
         target["state"] = state
+        if detail:  # courte explication montrée sous l'étape (cause d'un échec)
+            target["detail"] = detail
         self.publish_steps()
 
     def publish_steps(self) -> None:
@@ -263,7 +282,7 @@ def run_scenario(cfg: Config, sid: str, seed: int | None = None, consigne: str |
 
 def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed: int | None = None,
                 on_event=None, session: Session | None = None, ctx: Context | None = None,
-                selection_mode: str = MANUAL) -> dict:
+                selection_mode: str = MANUAL, selection: list[str] | None = None) -> dict:
     """Une mission : charge le scénario sid s'il est donné, sinon agit sur la scène présente.
 
     Comprendre -> percevoir -> planifier/agir -> vérifier. Sans consigne, se contente de charger et d'observer la scène
@@ -271,6 +290,7 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     au bras. Une question posée reste en attente dans la session : le message suivant y répond.
     ctx : contexte déjà construit (simulation, dryrun.py) ; par défaut, le bras de la sandbox.
     selection_mode : "manual" (ask which object when several match) or "bypass" (the agent picks it from the scene).
+    selection : identifiants réels des objets choisis sur les cartes d'une question (réponse à cette question).
     """
     if selection_mode not in SELECTION_MODES:
         raise ValueError(f"unknown selection mode: {selection_mode!r}")
@@ -286,7 +306,7 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
         if sid:
             ctx.prepare(sid, seed)
         if consigne is not None:
-            goal = ctx.understand(consigne)
+            goal = ctx.understand(consigne, selection) if selection else ctx.understand(consigne)
             ctx.log("compréhension", f"objectif : {goal}")
             ctx.think(f"J'ai compris l'objectif : {challenges.describe_goal(goal)}.")
         if goal and goal["action"] in autonomie.MEMORY:  # retenir / oublier / rappeler des règles : pas de bras
@@ -295,12 +315,15 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
             report.update(ok=True, reponse=reply)
         else:
             if goal is not None:  # mission du bras : le plan d'action s'affiche, les gestes s'y ajoutent une fois planifiés
-                ctx.plan_steps("Comprendre la consigne", "Observer la scène", "Identifier les objets et planifier")
-                ctx.step("Comprendre la consigne", "done")
+                first = "Reprendre la consigne avec votre choix" if getattr(ctx, "resumed", False) else \
+                    "Comprendre la consigne"
+                ctx.plan_steps(first, "Observer la scène", "Identifier les objets et planifier")
+                ctx.step(first, "done")
                 ctx.step("Observer la scène")
             ctx.think("Je replie le bras sur le côté pour qu'il ne masque pas la table à la caméra du dessus.")
             ctx.park()
             initial = ctx.observe_stable("scène de référence")
+            ctx.last_trays = initial["trays"]
             ctx.think(f"Sur la table je vois {describe_scene(initial)}.")
             if goal is None:
                 report.update(ok=True, scene=describe_scene(initial))
@@ -318,29 +341,40 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
                 if not report["ok"]:
                     report["cause"] = result.get("cause") or "la scène finale ne correspond pas au point évalué"
     except Ambiguity as e:
-        choices, partial = [], {}
+        choices, partial, cards, kind = [], {}, [], None
         key = {"cube": "cube", "plateau": "tray"}.get(getattr(e, "what", None))
-        if goal and key in goal:  # objet ambigu, inconnu ou introuvable : une réponse cliquable par objet visible
-            choices = [{"label": describe(o, e.what)[0].upper() + describe(o, e.what)[1:], "goal": {**goal, key: o}}
-                       for o in e.options]
+        if goal and key in goal:  # objet ambigu, inconnu ou introuvable : une carte cliquable par objet visible
+            if getattr(e, "candidates", None):  # les objets perçus eux-mêmes, avec leurs identifiants réels
+                for obj, spec in e.candidates:
+                    card = choice_card(obj, spec, e.what, ctx.last_trays)
+                    cards.append(card)
+                    choices.append({"label": card["label"], "id": obj["id"], "goal": choice_goal(goal, key, obj, spec)})
+            else:  # descriptions seules (question sans objets perçus)
+                choices = [{"label": describe(o, e.what)[0].upper() + describe(o, e.what)[1:], "goal": {**goal, key: o}}
+                           for o in e.options]
+            kind = selection_kind(consigne or "", goal, key, len(choices))
             partial = {"partial": goal, "key": key, "what": e.what}  # pour une réponse tapée (« celui de gauche »)
-        ctx.session.pending = {"consigne": consigne, "question": str(e), "goal": getattr(e, "goal", None),
-                               "missing": getattr(e, "missing", None), "choices": choices, **partial}
+        question = str(e)
+        if kind and kind["mode"] == "multiple":  # plusieurs objets à choisir : la question le dit
+            question = question.replace("lequel dois-je utiliser ?", "lesquels dois-je utiliser ?").replace(
+                "lequel voulez-vous utiliser ?", "lesquels voulez-vous utiliser ?") + \
+                (f" (jusqu'à {kind['max']})" if kind["max"] < len(choices) else "")
+        ctx.session.pending = {"consigne": consigne, "question": question, "goal": getattr(e, "goal", None),
+                               "missing": getattr(e, "missing", None), "choices": choices, "selection": kind,
+                               **partial}
         report["choices"] = [c["label"] for c in choices]
+        if cards:  # cartes de sélection : identifiants réels, description, sélection unique ou multiple
+            report["options"], report["selection"] = cards, kind
         asked_ok = bool(sc and consigne == sc["consigne"] and sc["attendu"].get("question_ok"))
-        report.update(ok=asked_ok, question=str(e))
+        report.update(ok=asked_ok, question=question)
         if not asked_ok:
-            report["cause"] = f"consigne ambiguë ou impossible : {e}"
-        ctx.log("question", str(e))
+            report["cause"] = f"consigne ambiguë ou impossible : {question}"
+        ctx.log("question", question)
     except Exception as e:
         report.update(ok=False, cause=f"{type(e).__name__}: {str(e)[:200]}")
         ctx.log("erreur", traceback.format_exc())
-    if ctx.steps:  # fin de mission : l'étape en cours est faite, ou c'est là que la mission s'est arrêtée ;
-        for s in ctx.steps:  # après une réussite, ce qui restait à faire s'est révélé inutile
-            if s["state"] == "doing":
-                s["state"] = "done" if report["ok"] else "failed"
-            elif s["state"] == "todo" and report["ok"]:
-                s["state"] = "skipped"
+    if ctx.steps:  # fin de mission : chaque étape encore ouverte reçoit son état final, montré tel quel à l'opérateur
+        close_steps(ctx.steps, report)
         ctx.publish_steps()
     report["duree_s"] = round(time.time() - t0, 1)
     report["etat_robot_lisible"] = ctx.robot.state_ok
@@ -349,6 +383,87 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     ctx.log("bilan", f"{sid or 'mission'} : {'RÉUSSI' if report['ok'] else 'ÉCHOUÉ'}"
             + (f" ({report.get('cause')})" if not report["ok"] else ""))
     return report
+
+
+def close_steps(steps: list[dict], report: dict) -> None:
+    """Fin de mission : état final de chaque étape encore ouverte (todo / doing).
+
+    - réussite : l'étape en cours est faite ; ce qui restait à faire s'est révélé inutile (skipped) ;
+    - question posée : l'étape en cours est interrompue en attendant la réponse, les suivantes ne sont pas lancées
+      (cancelled) : elles reprendront avec la réponse, dans un nouveau plan ;
+    - échec : l'étape en cours a échoué (avec la cause, si aucune n'est déjà notée), les suivantes ne sont pas lancées.
+    """
+    asked = bool(report.get("question"))
+    cause = report.get("cause") or ""
+    for s in steps:
+        if s["state"] == "doing":
+            if report["ok"] and not asked:
+                s["state"] = "done"
+            elif asked:
+                s.update(state="interrupted", detail="En attente de votre réponse")
+            else:
+                s["state"] = "failed"
+                if cause and not s.get("detail"):
+                    s["detail"] = cause[0].upper() + cause[1:]
+        elif s["state"] == "todo":
+            s["state"] = "skipped" if report["ok"] and not asked else "cancelled"
+    failed = [s for s in steps if s["state"] == "failed"]
+    if failed and cause and not failed[-1].get("detail") and not report["ok"] and not asked:
+        failed[-1]["detail"] = cause[0].upper() + cause[1:]
+    if not report["ok"] and not asked and cause and not failed:
+        # échec constaté après coup (contrôle final) : la cause va sur la dernière étape faite
+        last = next((s for s in reversed(steps) if s["state"] == "done"), None)
+        if last is not None and last["label"].startswith("Vérifier"):
+            last.update(state="failed", detail=cause[0].upper() + cause[1:])
+
+
+# quantité ou pluriel dans la désignation de l'objet : la consigne vise plusieurs objets
+SEVERAL = r"\b(les|des|plusieurs|quelques|certains|certaines|ces|deux|trois|quatre|cinq|six|\d+)\b"
+NUMBERS = {"deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6}
+
+
+def selection_kind(consigne: str, goal: dict, key: str, n: int) -> dict:
+    """Sélection unique ou multiple pour une question « lequel ? », d'après la consigne et l'action demandée.
+
+    Multiple seulement si l'action peut s'appliquer à plusieurs objets l'un après l'autre (déposer des objets sur un
+    plateau) ET que la consigne en désigne plusieurs (« dépose deux cubes rouges », « des cubes ») ; une quantité
+    donnée borne la sélection. Toujours unique pour une destination (un seul plateau), pour « prends » (la pince ne
+    tient qu'un objet) et pour un objet désigné au singulier."""
+    import re
+    single = {"mode": "single", "min": 1, "max": 1, "required": True}
+    if key != "cube" or goal.get("action") != "place" or n < 2:
+        return single
+    t = canon(consigne)
+    m = re.search(r"\b(sur|dans)\b", t)
+    head = t[:m.start()] if m else t
+    found = re.search(SEVERAL, head)
+    if not found:
+        return single
+    word = found.group(1)
+    count = int(word) if word.isdigit() else NUMBERS.get(word)
+    if count == 1:
+        return single
+    return {"mode": "multiple", "min": 1, "max": min(count, n) if count else n, "required": True}
+
+
+def selected_goal(pending: dict, selection: list[str]) -> dict:
+    """Objectif repris avec les objets choisis sur les cartes : un objet -> le même objectif, épinglé sur lui ;
+    plusieurs (sélection multiple) -> un rangement de ces seuls objets vers la destination demandée, objet par objet
+    avec contrôle final (tri.solve). Refuse une sélection qui ne correspond pas à la question posée."""
+    by_id = {c["id"]: c for c in pending.get("choices") or [] if c.get("id")}
+    chosen = [by_id[i] for i in dict.fromkeys(selection) if i in by_id]
+    kind = pending.get("selection") or {"mode": "single", "min": 1, "max": 1}
+    if not chosen or len(chosen) != len(set(selection)):
+        raise Ambiguity("Je ne retrouve pas les objets choisis parmi ceux que j'avais proposés : lequel voulez-vous "
+                        "utiliser ?")
+    if len(chosen) < kind.get("min", 1) or len(chosen) > kind.get("max", 1):
+        raise Ambiguity(f"Il faut choisir entre {kind.get('min', 1)} et {kind.get('max', 1)} objet(s) : "
+                        f"lequel voulez-vous utiliser ?")
+    if len(chosen) == 1:
+        return chosen[0]["goal"]
+    key = pending["key"]
+    goal = pending["partial"]
+    return {"action": "sort", "rules": [{"cube": c["goal"][key], "tray": goal["tray"]} for c in chosen]}
 
 
 def to_markdown(r: dict) -> str:

@@ -3,8 +3,11 @@
   GET  /health          -> {"status", "robot_url" par défaut, "scenarios"}
                         + "understanding" : "oreus" (agent Oreus configuré) ou "rules" (mots-clés). Aucune clé,
                         aucun endpoint ni identifiant d'agent n'est envoyé au navigateur : ils se règlent dans .env.
-  POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?, "selection_mode"?}  -> NDJSON
+  POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?, "selection_mode"?, "selection"?}  -> NDJSON
                         selection_mode : "manual" (défaut, l'agent demande lequel) ou "bypass" (il choisit seul)
+                        selection : identifiants réels des objets choisis sur les cartes d'une question de l'agent ;
+                        le résultat d'une question porte ces cartes ("options") et le type de choix ("selection" :
+                        {"mode": "single" | "multiple", "min", "max", "required"})
                         l'instruction peut être une commande (commands.py) : « Charge le scénario S3 » charge la scène,
                         « Masque les caméras et les statistiques » rend {"ui": {"cameras": false, "stats": false}},
                         « Masque la caméra pince » {"ui": {"feeds": {"names": ["gripper"], "show": false}}}, sans
@@ -83,6 +86,8 @@ class RunRequest(BaseModel):
     seed: int | None = None
     # object selection mode chosen in the settings window; sent with every instruction so the UI stays the reference
     selection_mode: Literal["manual", "bypass"] = "manual"
+    # answer to a clarification: real identifiers of the objects chosen on the selection cards (instruction = labels)
+    selection: list[str] | None = None
 
 
 def to_entry(e: dict) -> dict:
@@ -230,7 +235,9 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
                 else:
                     report = run_mission(run_cfg, on_event=on_event, session=session, **mission)
                 q.put({"type": "result", "ok": report["ok"], "question": report.get("question"),
-                       "choices": report.get("choices") or [], "verification": verdict(report), "steps": [], "log": [], "report": report})
+                       "choices": report.get("choices") or [], "verification": verdict(report), "steps": [], "log": [],
+                       "report": report,
+                       **({"options": report["options"], "selection": report["selection"]} if report.get("options") else {})})
             except Exception as e:  # run_mission rattrape déjà les erreurs de mission : ceci est un bug
                 q.put({"type": "result", "ok": False, "question": None, "verification": None, "steps": [],
                        "log": [], "error": f"{type(e).__name__}: {e}"})
@@ -257,6 +264,9 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
         """Commande immédiate (caméras, règles, question) ou mission du bras (mise en file si le bras travaille)."""
         if req.scenario and req.scenario not in LOADABLE:
             raise HTTPException(404, "scénario inconnu")
+        if req.selection:  # answer to the agent's selection cards: always the pending instruction, never a command
+            return stream(req.robot_url, consigne=req.instruction, sid=None, seed=req.seed,
+                          selection_mode=req.selection_mode, selection=req.selection[:20])
         cmd = None if req.scenario else commands.parse(req.instruction, LOADABLE, current["sid"])
         if cmd is None and not req.scenario:
             try:  # retenir, oublier, rappeler des règles : tout de suite, sans attendre le bras
@@ -277,7 +287,8 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
             return reply(text, ui=ui, detail=f"commande d'affichage : {ui}")
         return stream(req.robot_url, consigne=None, sid=cmd["id"], seed=req.seed)  # charger un scénario
 
-    def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None, selection_mode="manual") -> dict:
+    def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None, selection_mode="manual",
+                 selection=None) -> dict:
         import random
         from . import dryrun
         from .run import run_mission
@@ -288,7 +299,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
                                 pace=1.5)
         sim["ctx"] = ctx
         try:
-            return run_mission(run_cfg, consigne, ctx=ctx, selection_mode=selection_mode)
+            return run_mission(run_cfg, consigne, ctx=ctx, selection_mode=selection_mode, selection=selection)
         finally:
             sim["scene"] = ctx.sim
 

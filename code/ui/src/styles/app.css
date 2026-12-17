@@ -287,6 +287,8 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   cursor: pointer;
 }
 .suggestion:hover { color: var(--text); border-color: var(--border-strong); }
+.suggestions--choices { justify-content: flex-start; margin-top: var(--sp-2); }
+.suggestions--choices .suggestion { color: var(--text); }
 
 /* ---------- reasoning ---------- */
 

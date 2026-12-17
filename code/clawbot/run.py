@@ -12,7 +12,7 @@ from .api import APIError, RobotAPI
 from .calibration import Calibration
 from . import challenges
 from .challenges import autonomie, manipulation, tri
-from .challenges.manipulation import Ambiguity, describe_scene, fits, same_sort, select
+from .challenges.manipulation import Ambiguity, canon, describe, describe_scene, fits, same_sort, select
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
@@ -51,6 +51,11 @@ class Context:
         pending, self.session.pending = self.session.pending, None
         messages = [SHAPES_PROMPT, {"role": "user", "content": consigne}]
         if pending:
+            for c in pending.get("choices") or []:  # clic sur un des choix proposés (ou son libellé retapé)
+                if canon(c["label"]).strip(" .") == canon(consigne).strip(" ."):
+                    self.think(f"Vous avez choisi {c['label'].lower()} : je reprends la consigne "
+                               f"« {pending['consigne']} » avec cet objet.")
+                    return c["goal"]
             goal = autonomie.answer(pending, consigne)
             if goal:
                 self.think(f"Je lis ce message comme la réponse à ma question ; je reprends la consigne en attente "
@@ -212,10 +217,10 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     ctx = ctx or Context(cfg, run_dir, on_event, session)
     report = {"scenario": sid, "seed": seed, "consigne": consigne, "dossier": str(run_dir)}
     t0 = time.time()
+    goal = None
     try:
         if sid:
             ctx.prepare(sid, seed)
-        goal = None
         if consigne is not None:
             goal = ctx.understand(consigne)
             ctx.log("compréhension", f"objectif : {goal}")
@@ -244,8 +249,14 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
                 if not report["ok"]:
                     report["cause"] = result.get("cause") or "la scène finale ne correspond pas au point évalué"
     except Ambiguity as e:
+        choices = []
+        key = {"cube": "cube", "plateau": "tray"}.get(getattr(e, "what", None))
+        if goal and key in goal:  # objet ambigu ou introuvable : une réponse cliquable par objet visible
+            choices = [{"label": describe(o, e.what)[0].upper() + describe(o, e.what)[1:], "goal": {**goal, key: o}}
+                       for o in e.options]
         ctx.session.pending = {"consigne": consigne, "question": str(e), "goal": getattr(e, "goal", None),
-                               "missing": getattr(e, "missing", None)}
+                               "missing": getattr(e, "missing", None), "choices": choices}
+        report["choices"] = [c["label"] for c in choices]
         asked_ok = bool(sc and consigne == sc["consigne"] and sc["attendu"].get("question_ok"))
         report.update(ok=asked_ok, question=str(e))
         if not asked_ok:

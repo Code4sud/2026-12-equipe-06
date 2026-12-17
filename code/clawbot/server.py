@@ -199,7 +199,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
                 else:
                     report = run_mission(run_cfg, on_event=on_event, session=session, **mission)
                 q.put({"type": "result", "ok": report["ok"], "question": report.get("question"),
-                       "verification": verdict(report), "steps": [], "log": [], "report": report})
+                       "choices": report.get("choices") or [], "verification": verdict(report), "steps": [], "log": [], "report": report})
             except Exception as e:  # run_mission rattrape déjà les erreurs de mission : ceci est un bug
                 q.put({"type": "result", "ok": False, "question": None, "verification": None, "steps": [],
                        "log": [], "error": f"{type(e).__name__}: {e}"})

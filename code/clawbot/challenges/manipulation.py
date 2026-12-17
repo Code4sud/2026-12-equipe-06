@@ -139,10 +139,35 @@ def select(objs: list[dict], spec: dict, what: str) -> dict:
             raise Ambiguity(f"pas de {what} au milieu parmi {len(cands)}")
         cands = [cands[len(cands) // 2]]
     if not cands:
-        raise NotFound(f"aucun {what} ne correspond à {spec} dans la scène")
+        e = NotFound(f"aucun {what} ne correspond à {spec} dans la scène")
+        e.what, e.options = what, options(objs, objs, what)  # proposer ce qui est visible
+        raise e
     if len(cands) > 1:
-        raise Ambiguity(f"{len(cands)} {what}s correspondent à {spec} : lequel ? ({', '.join(o['id'] for o in cands)})")
+        e = Ambiguity(f"{len(cands)} {what}s correspondent à {spec} : lequel ? ({', '.join(o['id'] for o in cands)})")
+        e.what, e.options = what, options([o for o in objs if fits(o, spec)], objs, what)
+        raise e
     return cands[0]
+
+
+def options(cands: list[dict], objs: list[dict], what: str) -> list[dict]:
+    """Une description par candidat qui le désigne seul parmi objs (couleur, taille, forme, puis côté).
+    shortcut: au-delà de 3 objets identiques, ceux du milieu n'ont pas de description ; les désigner autrement si besoin."""
+    out = []
+    for o in cands:
+        spec = {k: o[k] for k in ("color", "size") if o.get(k) and not (what == "plateau" and k in OBJ_ONLY)}
+        if what != "plateau" and o.get("shape") == "boule":
+            spec["shape"] = "boule"
+        twins = sorted((t for t in objs if fits(t, spec)), key=lambda t: t["px"][0])
+        if len(twins) > 1:
+            i = twins.index(o)
+            side = "gauche" if i == 0 else "droite" if i == len(twins) - 1 else \
+                "milieu" if len(twins) == 3 else None
+            if side is None:
+                continue
+            spec["side"] = side
+        if spec not in out:
+            out.append(spec)
+    return out
 
 
 SIDE_TXT = {"gauche": "le plus à gauche", "droite": "le plus à droite", "milieu": "du milieu"}

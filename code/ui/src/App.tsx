@@ -207,6 +207,7 @@ export default function App() {
       patch((m) => ({
         ...m,
         live: false,
+        choices: final.question ? final.choices : undefined,
         kind: final.error ? "bad" : final.question ? "ask" : final.ok ? "ok" : "bad",
         text: final.error ?? final.question ?? final.verification ?? (final.ok ? "Mission terminée." : "Mission interrompue."),
       }));

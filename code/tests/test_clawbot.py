@@ -483,3 +483,32 @@ def test_sort_with_no_matching_object_asks_instead_of_succeeding():
              "trays": [_tray("rouge", 0.30, 0.0, 600)]}
     with pytest.raises(NotFound):
         solve(ctx, {"rules": [{"cube": {"color": "rouge", "shape": "boule"}, "tray": {"color": "rouge"}}]}, scene)
+
+
+def test_ambiguous_object_offers_clickable_choices(tmp_path):
+    """Deux cubes de la même couleur : l'agent demande lequel et propose un choix par cube ; cliquer un choix
+    (son libellé renvoyé tel quel) reprend la consigne avec cet objet."""
+    import random
+    from collections import Counter
+    from clawbot import dryrun
+    for seed in range(50):  # une scène avec au moins deux cubes de la même couleur
+        scene = dryrun.random_scene(random.Random(seed), n_cubes=(5, 6))
+        color, n = Counter(c["color"] for c in scene["cubes"]).most_common(1)[0]
+        if n >= 2:
+            break
+    msg = f"Dépose le cube {color} sur le plateau {scene['trays'][0]['color']}."
+    reps, _ = dryrun.conversation(_sim_cfg(tmp_path), [msg], scene, oreus=False, run_dir=tmp_path / "a")
+    choices = reps[0]["choices"]
+    assert reps[0]["question"] and len(choices) == n and all(color in c for c in choices)
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), [msg, choices[-1]], scene, oreus=False, run_dir=tmp_path / "b")
+    assert reps[1]["ok"] and ctx.stats["depots"] == 1
+
+
+def test_options_name_each_candidate_alone():
+    from clawbot.challenges.manipulation import fits, options, select
+    objs = [{"color": "rouge", "size": "grand", "px": [10, 0]}, {"color": "rouge", "size": "petit", "px": [20, 0]},
+            {"color": "rouge", "size": "petit", "px": [30, 0]}, {"color": "bleu", "size": "petit", "px": [40, 0]}]
+    opts = options([o for o in objs if fits(o, {"color": "rouge"})], objs, "cube")
+    assert opts == [{"color": "rouge", "size": "grand"}, {"color": "rouge", "size": "petit", "side": "gauche"},
+                    {"color": "rouge", "size": "petit", "side": "droite"}]
+    assert [select(objs, o, "cube") for o in opts] == objs[:3]

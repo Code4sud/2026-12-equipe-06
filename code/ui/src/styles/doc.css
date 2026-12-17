@@ -25,7 +25,7 @@
   --glow-b: #5b86d659;
 }
 
-.iconbtn--s { width: 24px; height: 24px; font-size: var(--fs-caption); font-weight: 600; }
+.iconbtn.iconbtn--s { width: 24px; height: 24px; font-size: var(--fs-caption); font-weight: 600; }
 
 /* le dialogue couvre l'écran ; aucun filtre ni opacité ici, sinon le verre
    du panneau ne verrait plus la page derrière lui */
@@ -236,3 +236,5 @@
 @media (prefers-reduced-transparency: reduce) {
   .doc__panel { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+.doc__page p + .doc__tablewrap { margin-top: var(--sp-3); }

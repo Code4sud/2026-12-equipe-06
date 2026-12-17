@@ -148,51 +148,53 @@ function Archi({ go }: { go: (id: TabId) => void }) {
     <>
       <p className="doc__lead">
         ClawBot transforme une consigne en français en gestes d'un bras robotique. Il observe la
-        scène, planifie, agit, puis vérifie lui-même le résultat.
+        scène, planifie, agit, vérifie le résultat et explique chacune de ses décisions.
       </p>
 
       <Diagram
         label="Architecture : le navigateur parle au serveur, le serveur lance l'agent, l'agent pilote le robot"
         width={920}
-        height={430}
+        height={480}
         nodes={[
-          { x: 20, y: 80, w: 210, h: 96, title: "Front", lines: ["React + TypeScript", "dans le navigateur"], onClick: () => go("front") },
-          { x: 355, y: 80, w: 210, h: 96, title: "Back", lines: ["agent_server.py", "FastAPI, port 8100"], onClick: () => go("serveur") },
-          { x: 690, y: 80, w: 210, h: 96, title: "Robot", lines: ["sandbox iQANTO", "ou simulateur local"], onClick: () => go("robot") },
-          { x: 20, y: 270, w: 880, h: 140, title: "Agent IA", tone: "zone", onClick: () => go("agent") },
-          { x: 40, y: 314, w: 152, h: 76, title: "Perception", lines: ["images → objets"], tone: "accent" },
-          { x: 212, y: 314, w: 152, h: 76, title: "Monde", lines: ["cubes, plateaux"], tone: "accent" },
-          { x: 384, y: 314, w: 152, h: 76, title: "Planification", lines: ["saisir, déposer"], tone: "accent" },
-          { x: 556, y: 314, w: 152, h: 76, title: "Exécution", lines: ["gestes du bras"], tone: "accent" },
-          { x: 728, y: 314, w: 152, h: 76, title: "Vérification", lines: ["attendu = observé ?"], tone: "accent" },
+          { x: 20, y: 20, w: 200, h: 92, title: "Front", lines: ["React + TypeScript", "dans le navigateur"], onClick: () => go("front") },
+          { x: 360, y: 20, w: 200, h: 92, title: "Back", lines: ["clawbot/server.py", "FastAPI, port 8100"], onClick: () => go("serveur") },
+          { x: 700, y: 20, w: 200, h: 92, title: "Robot", lines: ["sandbox iQANTO", "bras et caméras"], onClick: () => go("robot") },
+          { x: 20, y: 206, w: 880, h: 136, title: "Agent IA", tone: "zone", onClick: () => go("agent") },
+          { x: 40, y: 248, w: 152, h: 76, title: "Comprendre", lines: ["consigne → objectif"], tone: "accent" },
+          { x: 212, y: 248, w: 152, h: 76, title: "Percevoir", lines: ["images → objets"], tone: "accent" },
+          { x: 384, y: 248, w: 152, h: 76, title: "Planifier", lines: ["quel cube, où"], tone: "accent" },
+          { x: 556, y: 248, w: 152, h: 76, title: "Agir", lines: ["gestes du bras"], tone: "accent" },
+          { x: 728, y: 248, w: 152, h: 76, title: "Vérifier", lines: ["attendu = observé ?"], tone: "accent" },
+          { x: 20, y: 404, w: 192, h: 60, title: "Oreus", lines: ["modèle de langage"] },
         ]}
         edges={[
-          { d: "M234 128H349", label: { x: 292, y: 118, text: "consigne" } },
-          { d: "M569 128H684", label: { x: 627, y: 118, text: "relais" } },
-          { d: "M125 76V48Q125 30 143 30H777Q795 30 795 48V74", dashed: true, label: { x: 460, y: 20, text: "images des caméras dessus et pince, chargées en direct" } },
-          { d: "M460 180V264", both: true, label: { x: 472, y: 227, text: "lance la mission, reçoit le journal", anchor: "start" } },
-          { d: "M795 266V182", both: true, label: { x: 807, y: 227, text: "API REST", anchor: "start" } },
-          { d: "M194 352H208" },
-          { d: "M366 352H380" },
-          { d: "M538 352H552" },
-          { d: "M710 352H724" },
+          { d: "M224 56H354", label: { x: 289, y: 46, text: "consigne" } },
+          { d: "M356 80H226", label: { x: 291, y: 98, text: "journal en direct" } },
+          { d: "M694 66H566", label: { x: 630, y: 56, text: "caméras, état" } },
+          { d: "M460 116V200", both: true, label: { x: 472, y: 163, text: "une mission à la fois", anchor: "start" } },
+          { d: "M800 202V118", both: true, label: { x: 790, y: 163, text: "API REST", anchor: "end" } },
+          { d: "M194 286H208" },
+          { d: "M366 286H380" },
+          { d: "M538 286H552" },
+          { d: "M710 286H724" },
+          { d: "M116 330V398", both: true, label: { x: 128, y: 378, text: "lecture de la consigne", anchor: "start" } },
         ]}
       />
-      <p className="doc__note">Cliquez sur un grand bloc pour ouvrir son onglet.</p>
+      <p className="doc__note">Cliquez sur Front, Back, Robot ou Agent IA pour ouvrir son onglet.</p>
 
       <h3>Les trois choix qui structurent le projet</h3>
       <div className="doc__cards">
         <section>
-          <h4>Rien n'est écrit en dur</h4>
-          <p>La position des cubes et des plateaux vient des caméras. La scène peut changer sans toucher au code.</p>
+          <h4>L'IA lit, le code décide</h4>
+          <p>Le modèle de langage traduit la consigne en objectif. Le choix du cube et les gestes restent calculés par des règles.</p>
         </section>
         <section>
-          <h4>Robot interchangeable</h4>
-          <p>Le simulateur reproduit l'API de la sandbox. Passer de l'un à l'autre revient à changer une adresse.</p>
+          <h4>Aucune position en dur</h4>
+          <p>Cubes et plateaux sont repérés par les caméras à chaque mission. La scène peut changer sans toucher au code.</p>
         </section>
         <section>
-          <h4>Chaque décision s'explique</h4>
-          <p>L'agent note ce qu'il voit, décide, envoie et vérifie. Ce journal s'affiche dans la conversation.</p>
+          <h4>Demander plutôt que deviner</h4>
+          <p>Si la consigne est ambiguë ou impossible sur la scène vue, l'agent pose une question avant de bouger.</p>
         </section>
       </div>
     </>
@@ -204,7 +206,7 @@ function Front() {
     <>
       <p className="doc__lead">
         Le front est une page unique en React et TypeScript, compilée par Vite. Il envoie les
-        consignes et affiche le robot, mais ne prend aucune décision.
+        consignes et affiche le travail de l'agent, mais ne pilote jamais le bras lui-même.
       </p>
 
       <Diagram
@@ -212,9 +214,9 @@ function Front() {
         width={920}
         height={300}
         nodes={[
-          { x: 345, y: 20, w: 230, h: 84, title: "App.tsx", lines: ["messages, adresse du robot,", "connexion, thème"], tone: "accent" },
-          { x: 20, y: 190, w: 200, h: 84, title: "ChatPanel", lines: ["conversation", "et raisonnement"] },
-          { x: 247, y: 190, w: 200, h: 84, title: "CameraFeed × 3", lines: ["dessus, pince,", "profondeur"] },
+          { x: 345, y: 20, w: 230, h: 84, title: "App.tsx", lines: ["messages, caméras visibles,", "connexion, thème"], tone: "accent" },
+          { x: 20, y: 190, w: 200, h: 84, title: "ChatPanel", lines: ["conversation,", "exemples, dictée"] },
+          { x: 247, y: 190, w: 200, h: 84, title: "CameraFeed", lines: ["dessus, pince,", "profondeur"] },
           { x: 474, y: 190, w: 200, h: 84, title: "StatsPanel", lines: ["position du bras,", "calcul estimé"] },
           { x: 700, y: 190, w: 200, h: 84, title: "CameraModal", lines: ["une caméra", "en grand"] },
         ]}
@@ -228,21 +230,25 @@ function Front() {
 
       <h3>Ce qui se passe quand on envoie une consigne</h3>
       <ol className="doc__steps">
-        <li><code>ChatPanel</code> transmet le texte à <code>App</code>, qui l'ajoute à la conversation.</li>
-        <li><code>App</code> envoie <code>POST /run</code> avec la consigne et l'adresse du robot.</li>
-        <li>L'agent travaille. Les caméras continuent de se rafraîchir pendant ce temps.</li>
-        <li>La réponse devient un message : verdict ou question, avec le raisonnement à déplier.</li>
+        <li><code>ChatPanel</code> transmet le texte à <code>App</code>, qui l'envoie avec <code>POST /run</code>.</li>
+        <li>Un message de l'agent apparaît aussitôt, encore vide.</li>
+        <li>Le serveur envoie une ligne par étape. Le message grandit en direct, raisonnement compris.</li>
+        <li>La dernière ligne donne le résultat : réussite, échec expliqué ou question.</li>
       </ol>
 
-      <h3>Deux détails qui comptent</h3>
-      <div className="doc__cards doc__cards--2">
+      <h3>Ce qui se pilote depuis la conversation</h3>
+      <div className="doc__cards">
         <section>
-          <h4>Les requêtes ne s'empilent pas</h4>
-          <p>La suivante part seulement quand la précédente est terminée. Une sandbox lente ne sature donc pas le navigateur.</p>
+          <h4>Les scénarios</h4>
+          <p>« Charge le scénario S3 » remet la scène à son état de départ, puis décrit ce que voit l'agent.</p>
         </section>
         <section>
-          <h4>Une panne isolée ne coupe rien</h4>
-          <p>L'interface passe hors ligne après trois échecs d'affilée et garde la dernière image reçue entre-temps.</p>
+          <h4>Les caméras</h4>
+          <p>« Affiche la caméra pince » ajoute la vue. Une caméra masquée n'est plus demandée au serveur.</p>
+        </section>
+        <section>
+          <h4>La voix</h4>
+          <p>Le micro écrit la consigne dans le champ. Elle n'est jamais envoyée sans relecture.</p>
         </section>
       </div>
 
@@ -251,10 +257,10 @@ function Front() {
         code={0}
         head={["Fichier", "Rôle"]}
         rows={[
-          ["src/App.tsx", "État global et appels au serveur"],
-          ["src/components/", "Panneaux, caméras et cette documentation"],
+          ["src/App.tsx", "État global, envoi des consignes et lecture du flux"],
+          ["src/components/", "Conversation, caméras, statistiques et cette documentation"],
           ["src/lib/types.ts", "Types partagés et libellés du journal"],
-          ["src/lib/telemetry.ts", "Estimation du calcul consommé"],
+          ["src/lib/useDictation.ts", "Enregistrement du micro"],
           ["src/styles/tokens.css", "Couleurs, espacements, thèmes clair et sombre"],
         ]}
       />
@@ -266,58 +272,79 @@ function Serveur() {
   return (
     <>
       <p className="doc__lead">
-        Le back tient dans <code>agent_server.py</code>, un serveur FastAPI. Il sert la page, relaie
-        les données que le navigateur ne peut pas lire seul, et lance l'agent.
+        Le back est un serveur FastAPI, dans <code>clawbot/server.py</code>. Il sert la page, relaie
+        les caméras et fait passer les missions du bras une par une.
       </p>
 
       <Diagram
-        label="Routes du serveur : page, état du bras, profondeur et mission"
+        label="Routes du serveur : page, missions, relais des caméras et dictée"
         width={920}
         height={330}
         nodes={[
-          { x: 20, y: 123, w: 170, h: 84, title: "Navigateur", lines: ["interface ClawBot"] },
-          { x: 300, y: 20, w: 230, h: 60, title: "GET /", lines: ["la page compilée"] },
-          { x: 300, y: 96, w: 230, h: 60, title: "GET /robot-state", lines: ["état du bras"] },
-          { x: 300, y: 172, w: 230, h: 60, title: "GET /depth-preview", lines: ["profondeur colorée"] },
-          { x: 300, y: 248, w: 230, h: 60, title: "POST /run", lines: ["exécute une consigne"], tone: "accent" },
-          { x: 680, y: 20, w: 220, h: 60, title: "ui/dist", lines: ["fichiers générés par Vite"] },
-          { x: 680, y: 96, w: 220, h: 136, title: "Robot", lines: ["sandbox iQANTO", "ou simulateur local"] },
-          { x: 680, y: 248, w: 220, h: 60, title: "Agent.run()", lines: ["la boucle de l'agent"], tone: "accent" },
+          { x: 20, y: 123, w: 140, h: 84, title: "Navigateur", lines: ["interface"] },
+          { x: 236, y: 20, w: 200, h: 60, title: "GET /", lines: ["la page compilée"] },
+          { x: 236, y: 96, w: 200, h: 60, title: "POST /run", lines: ["consigne ou commande"], tone: "accent" },
+          { x: 236, y: 172, w: 200, h: 60, title: "GET /camera, /robot-state", lines: ["images et état du bras"] },
+          { x: 236, y: 248, w: 200, h: 60, title: "POST /transcribe", lines: ["enregistrement du micro"] },
+          { x: 496, y: 20, w: 180, h: 60, title: "ui/dist", lines: ["généré par Vite"] },
+          { x: 496, y: 96, w: 180, h: 60, title: "File de missions", lines: ["une seule à la fois"], tone: "accent" },
+          { x: 496, y: 172, w: 180, h: 60, title: "Relais partagé", lines: ["copie gardée 1 s"] },
+          { x: 736, y: 96, w: 164, h: 60, title: "Agent IA", lines: ["run_mission()"], tone: "accent" },
+          { x: 736, y: 172, w: 164, h: 60, title: "Robot", lines: ["sandbox iQANTO"] },
+          { x: 736, y: 248, w: 164, h: 60, title: "Oreus", lines: ["Qwen3-ASR"] },
         ]}
         edges={[
-          { d: "M194 165H227Q245 165 245 147V68Q245 50 263 50H294" },
-          { d: "M194 165H227Q245 165 245 147V144Q245 126 263 126H294" },
-          { d: "M194 165H227Q245 165 245 183V184Q245 202 263 202H294" },
-          { d: "M194 165H227Q245 165 245 183V260Q245 278 263 278H294" },
-          { d: "M534 50H674" },
-          { d: "M534 126H674" },
-          { d: "M534 202H674" },
-          { d: "M534 278H674" },
+          { d: "M164 165H180Q198 165 198 147V68Q198 50 216 50H230" },
+          { d: "M164 165H180Q198 165 198 147V144Q198 126 216 126H230" },
+          { d: "M164 165H180Q198 165 198 183V184Q198 202 216 202H230" },
+          { d: "M164 165H180Q198 165 198 183V260Q198 278 216 278H230" },
+          { d: "M440 50H490" },
+          { d: "M440 126H490" },
+          { d: "M440 202H490" },
+          { d: "M680 126H730" },
+          { d: "M680 202H730" },
+          { d: "M818 160V167" },
+          { d: "M440 278H730" },
         ]}
       />
 
-      <h3>Pourquoi passer par un relais</h3>
-      <div className="doc__cards doc__cards--2">
+      <h3>Trois mécanismes à connaître</h3>
+      <div className="doc__cards">
         <section>
-          <h4>État du bras</h4>
-          <p>La sandbox n'envoie pas d'en-têtes CORS, donc le navigateur refuse de lire sa réponse. Le serveur la lit à sa place.</p>
+          <h4>La file de missions</h4>
+          <p>Il n'y a qu'un bras. Une consigne reçue pendant une mission attend son tour, dans l'ordre d'arrivée.</p>
         </section>
         <section>
-          <h4>Carte de profondeur</h4>
-          <p>L'image brute est en 16 bits et paraît noire à l'écran. Le serveur étale les mesures sur une palette de couleurs lisible.</p>
+          <h4>Le relais partagé</h4>
+          <p>Chaque image est lue au plus une fois par seconde, puis servie à tous les navigateurs connectés.</p>
+        </section>
+        <section>
+          <h4>La réponse immédiate</h4>
+          <p>Afficher une caméra ou retenir une règle ne touche pas au bras, donc n'attend pas la file.</p>
         </section>
       </div>
 
+      <h3>Pourquoi relayer les images</h3>
+      <p>
+        La sandbox n'est joignable que par le réseau privé Tailscale et n'autorise pas les appels
+        directs d'une page web. Le serveur lit donc les données à sa place. Il rend aussi la carte de
+        profondeur lisible : l'image brute, en 16 bits, paraît noire dans un navigateur.
+      </p>
+
       <h3>Ce que renvoie une mission</h3>
+      <p>
+        La réponse est un flux : une ligne <code>log</code> par étape, dès qu'elle a lieu, puis une
+        ligne <code>result</code>.
+      </p>
       <Table
         code={0}
-        head={["Champ", "Contenu"]}
+        head={["Champ de result", "Contenu"]}
         rows={[
-          ["ok", "La vérification finale est-elle réussie ?"],
+          ["ok", "La mission est-elle réussie ?"],
           ["verification", "Le verdict, en une phrase"],
-          ["question", "La précision demandée si la consigne est ambiguë"],
-          ["steps", "Le résultat de chaque geste"],
-          ["log", "Le journal complet, affiché comme raisonnement"],
+          ["question", "La précision demandée avant d'agir"],
+          ["ui", "Les caméras à afficher ou à masquer"],
+          ["report", "Le rapport complet de la mission"],
         ]}
       />
     </>
@@ -328,66 +355,74 @@ function Agent() {
   return (
     <>
       <p className="doc__lead">
-        L'agent observe la scène avant de décider et après chaque geste. S'il hésite entre plusieurs
-        cubes, il pose une question au lieu de choisir au hasard.
+        L'agent observe la scène avant d'agir, contrôle chaque prise et regarde la table après chaque
+        dépôt. S'il rate un cube, il recommence au lieu d'annoncer une réussite.
       </p>
 
       <Diagram
-        label="Boucle de l'agent : percevoir, comprendre, planifier, agir, vérifier"
+        label="Boucle de l'agent : comprendre, percevoir, planifier, agir, vérifier"
         width={920}
         height={330}
         nodes={[
-          { x: 20, y: 40, w: 156, h: 76, title: "1. Percevoir", lines: ["couleur + profondeur"], tone: "accent" },
-          { x: 206, y: 40, w: 156, h: 76, title: "2. Comprendre", lines: ["consigne → but"], tone: "accent" },
-          { x: 392, y: 40, w: 156, h: 76, title: "3. Planifier", lines: ["but → étapes"], tone: "accent" },
-          { x: 578, y: 40, w: 156, h: 76, title: "4. Agir", lines: ["saisir ou déposer"], tone: "accent" },
-          { x: 764, y: 40, w: 136, h: 76, title: "5. Vérifier", lines: ["regarder à nouveau"], tone: "accent" },
-          { x: 392, y: 222, w: 156, h: 84, title: "S'arrêter", lines: ["question posée ou", "plan impossible"], tone: "warn" },
-          { x: 578, y: 222, w: 156, h: 84, title: "Interrompre", lines: ["geste raté ou", "hors limites"], tone: "warn" },
-          { x: 764, y: 222, w: 136, h: 84, title: "Verdict final", lines: ["toute la scène", "est contrôlée"] },
+          { x: 20, y: 50, w: 156, h: 76, title: "1. Comprendre", lines: ["consigne → objectif"], tone: "accent" },
+          { x: 206, y: 50, w: 156, h: 76, title: "2. Percevoir", lines: ["couleur + profondeur"], tone: "accent" },
+          { x: 392, y: 50, w: 156, h: 76, title: "3. Planifier", lines: ["prochain cube"], tone: "accent" },
+          { x: 578, y: 50, w: 156, h: 76, title: "4. Agir", lines: ["saisir et déposer"], tone: "accent" },
+          { x: 764, y: 50, w: 136, h: 76, title: "5. Vérifier", lines: ["regarder à nouveau"], tone: "accent" },
+          { x: 206, y: 222, w: 220, h: 84, title: "Poser une question", lines: ["puis attendre la réponse", "avant de bouger"], tone: "warn" },
+          { x: 680, y: 222, w: 220, h: 84, title: "Verdict", lines: ["réussite, ou échec", "avec sa cause"] },
         ]}
         edges={[
-          { d: "M180 78H200" },
-          { d: "M366 78H386" },
-          { d: "M552 78H572" },
-          { d: "M738 78H758" },
-          { d: "M832 36V30Q832 14 816 14H672Q656 14 656 30V34", label: { x: 644, y: 24, text: "étape suivante", anchor: "end" } },
-          { d: "M470 120V216", dashed: true, label: { x: 460, y: 172, text: "consigne ambiguë", anchor: "end" } },
-          { d: "M800 120V150Q800 168 782 168H674Q656 168 656 186V216", dashed: true, label: { x: 728, y: 160, text: "échec" } },
-          { d: "M850 120V216", label: { x: 860, y: 172, text: "fini", anchor: "start" } },
+          { d: "M180 88H200" },
+          { d: "M366 88H386" },
+          { d: "M552 88H572" },
+          { d: "M738 88H758" },
+          { d: "M832 46V38Q832 20 814 20H488Q470 20 470 38V44", label: { x: 458, y: 28, text: "cube suivant ou nouvel essai", anchor: "end" } },
+          { d: "M98 130V246Q98 264 116 264H200", dashed: true, label: { x: 108, y: 190, text: "consigne ambiguë", anchor: "start" } },
+          { d: "M470 130V246Q470 264 452 264H432", dashed: true, label: { x: 480, y: 190, text: "pas de plateau possible", anchor: "start" } },
+          { d: "M832 130V216", label: { x: 822, y: 180, text: "terminé", anchor: "end" } },
         ]}
       />
 
-      <h3>Les cinq couches</h3>
+      <h3>Le rôle de chaque étape</h3>
       <Table
         code={2}
-        head={["Couche", "Ce qu'elle fait", "Fichier"]}
+        head={["Étape", "Ce qu'elle fait", "Fichier"]}
         rows={[
-          ["Perception", "Repère les objets par couleur, mesure leur taille et leur hauteur avec OpenCV", "perception/vision.py"],
-          ["Monde", "Répond aux relations : à gauche de, le plus proche, le troisième", "world.py"],
-          ["Planification", "Analyse le français, puis produit des étapes SAISIR, DÉPOSER, VÉRIFIER", "planning/"],
-          ["Exécution", "Transforme chaque étape en commandes bornées aux limites du bras", "exec/executor.py"],
-          ["Vérification", "Compare la scène observée au résultat attendu, par couleur et par taille", "exec/verify.py"],
+          ["Comprendre", "Confie la consigne à Oreus et valide sa réponse. Sans Oreus, lit les mots-clés", "run.py"],
+          ["Percevoir", "Repère les objets par leur couleur et déduit leur taille de leur hauteur", "perception.py"],
+          ["Planifier", "Choisit le cube et le plateau, le plus proche du bras d'abord pour un tri", "challenges/"],
+          ["Agir", "Calcule les articulations du bras, puis saisit, transporte et dépose", "robot.py"],
+          ["Vérifier", "Contrôle la pince, puis la scène entière vue du dessus", "challenges/"],
         ]}
       />
 
-      <h3>Exemple</h3>
-      <div className="doc__example">
-        <p><strong>« Dépose le cube bleu sur le plateau bleu. »</strong></p>
-        <ol className="doc__steps">
-          <li>But : déposer, cible cube bleu, destination plateau bleu.</li>
-          <li>Un seul cube bleu libre : il est saisi, puis l'agent vérifie que la pince le tient.</li>
-          <li>Transport en hauteur, dépôt au centre du plateau, nouvelle observation.</li>
-          <li>Deux cubes bleus possibles ? L'agent s'arrête et demande lequel déplacer.</li>
-        </ol>
+      <h3>Trois types de mission</h3>
+      <div className="doc__cards">
+        <section>
+          <h4>Déplacer un cube</h4>
+          <p>« Dépose le grand cube jaune sur le plateau de droite. » Trois essais de saisie au maximum.</p>
+        </section>
+        <section>
+          <h4>Trier</h4>
+          <p>Plusieurs règles et des exceptions. Si le contrôle final échoue, un second passage reprend les cubes manquants.</p>
+        </section>
+        <section>
+          <h4>Ranger en autonomie</h4>
+          <p>L'agent applique les règles annoncées dans la conversation, sinon chaque cube va sur le plateau de sa couleur.</p>
+        </section>
       </div>
 
-      <h3>Et les modèles d'IA ?</h3>
-      <p>
-        Par défaut, la vision (OpenCV) et la planification (règles) sont déterministes : même scène,
-        même décision. Les emplacements pour un modèle de vision et un modèle de langage Oreus sont
-        prévus dans <code>perception/vlm.py</code> et <code>planning/llm.py</code>.
-      </p>
+      <h3>Exemple : une question avant d'agir</h3>
+      <div className="doc__example">
+        <p><strong>« Range la zone de travail. »</strong></p>
+        <ol className="doc__steps">
+          <li>L'agent voit un cube vert, mais aucun plateau vert.</li>
+          <li>Il demande où le mettre, ou s'il faut le laisser en place.</li>
+          <li>On répond : « Laisse-le en place. »</li>
+          <li>Il reprend la consigne avec cette précision et range les autres cubes.</li>
+        </ol>
+      </div>
     </>
   );
 }
@@ -396,58 +431,64 @@ function Robot() {
   return (
     <>
       <p className="doc__lead">
-        L'agent pilote un bras SO101F à travers une API REST. La sandbox iQANTO et notre simulateur
-        répondent aux mêmes commandes.
+        Le bras est un SO-101 simulé dans la sandbox iQANTO (ROS 2 et Gazebo). L'agent le pilote par
+        une API REST et ne connaît la scène que par ses caméras.
       </p>
 
       <Diagram
-        label="Un seul client REST pour la sandbox iQANTO et le simulateur local"
+        label="De l'image au geste : détection, calibration, cinématique inverse, mouvement, contrôle"
         width={920}
         height={260}
         nodes={[
-          { x: 20, y: 85, w: 190, h: 84, title: "Exécution", lines: ["gestes de l'agent"], tone: "accent" },
-          { x: 330, y: 85, w: 210, h: 84, title: "RobotClient", lines: ["une adresse,", "base_url"], tone: "accent" },
-          { x: 680, y: 20, w: 220, h: 84, title: "Sandbox iQANTO", lines: ["ROS 2 + Gazebo"] },
-          { x: 680, y: 152, w: 220, h: 84, title: "Simulateur local", lines: ["physique simplifiée", "9 scénarios"] },
+          { x: 20, y: 30, w: 190, h: 84, title: "Caméra du dessus", lines: ["couleur", "et profondeur"] },
+          { x: 250, y: 30, w: 190, h: 84, title: "Calibration", lines: ["pixels → mètres,", "repère du robot"], tone: "accent" },
+          { x: 480, y: 30, w: 190, h: 84, title: "Cinématique inverse", lines: ["position → angles", "des articulations"], tone: "accent" },
+          { x: 710, y: 30, w: 190, h: 84, title: "Bras SO-101", lines: ["mouvement", "et pince"] },
+          { x: 480, y: 166, w: 190, h: 72, title: "Contrôle de la prise", lines: ["cube tenu ou non"], tone: "accent" },
+          { x: 710, y: 166, w: 190, h: 72, title: "Caméra de la pince", lines: ["vue entre les mâchoires"] },
         ]}
         edges={[
-          { d: "M214 127H324", label: { x: 269, y: 117, text: "pose bornée" } },
-          { d: "M544 115H592Q610 115 610 97V80Q610 62 628 62H674" },
-          { d: "M544 139H592Q610 139 610 157V176Q610 194 628 194H674" },
+          { d: "M214 72H244" },
+          { d: "M444 72H474" },
+          { d: "M674 72H704" },
+          { d: "M805 118V160" },
+          { d: "M706 202H676" },
+          { d: "M575 162V120", dashed: true, label: { x: 565, y: 145, text: "raté : nouvel essai", anchor: "end" } },
         ]}
       />
 
-      <h3>Les commandes utilisées</h3>
+      <h3>Les contrôles pendant le geste</h3>
+      <div className="doc__cards">
+        <section>
+          <h4>Après la saisie</h4>
+          <p>La couleur du cube doit occuper plus de 22 % de la zone entre les mâchoires, et la pince ne doit pas être fermée à fond.</p>
+        </section>
+        <section>
+          <h4>Avant de lâcher</h4>
+          <p>Même contrôle au-dessus du plateau. Si le cube a glissé, la pince reste fermée et l'agent le cherche sur la table.</p>
+        </section>
+        <section>
+          <h4>Près de la table</h4>
+          <p>La prise se fait à 2 cm de hauteur : plus bas, la pince toucherait la table et bloquerait le bras.</p>
+        </section>
+      </div>
+
+      <h3>Les routes utilisées</h3>
       <Table
         code={0}
         head={["Route", "Effet"]}
         rows={[
-          ["POST /move/pose/manipulator", "Déplace la pince vers x, y, z (en mètres)"],
-          ["POST /move/gripper", "Ouvre ou ferme la pince à une largeur donnée"],
-          ["POST /move/stop", "Arrête le mouvement"],
-          ["GET /state/manipulator", "Position du bras et mouvement en cours"],
-          ["GET /state/gripper", "Ouverture de la pince et objet tenu"],
           ["GET /image/top/rgb", "Vue de dessus en couleur"],
           ["GET /image/top/depth", "Vue de dessus en profondeur"],
           ["GET /image/gripper/rgb", "Vue depuis la pince"],
+          ["GET /state/robot", "Articulations et mouvement en cours"],
+          ["POST /kinematics/forward", "Position de la pince pour des angles donnés"],
+          ["POST /move/joints/manipulator", "Déplace les articulations du bras"],
+          ["POST /move/gripper", "Ouvre ou ferme la pince"],
+          ["POST /move/stop", "Arrête le mouvement"],
+          ["POST /sandbox/scenario/{id}", "Charge un scénario"],
         ]}
       />
-
-      <h3>Les garde-fous</h3>
-      <div className="doc__cards">
-        <section>
-          <h4>Zone autorisée</h4>
-          <p>Une position hors du volume de travail est refusée avant l'envoi. La pince ne descend jamais sous 2 cm.</p>
-        </section>
-        <section>
-          <h4>Transport en hauteur</h4>
-          <p>Le bras se déplace à 12 cm au-dessus du plan, pour passer au-dessus des parois.</p>
-        </section>
-        <section>
-          <h4>Contrôle à chaque geste</h4>
-          <p>La saisie et le dépôt sont vérifiés. Au premier échec, la mission s'arrête et l'agent dit pourquoi.</p>
-        </section>
-      </div>
     </>
   );
 }
@@ -456,38 +497,56 @@ function Lancer() {
   return (
     <>
       <p className="doc__lead">
-        Deux terminaux suffisent : un pour le robot simulé, un pour l'interface. Les commandes
-        partent de la racine du projet.
+        Le projet se lance avec Docker Compose sur un serveur, ou avec Python sur son ordinateur. Les
+        commandes partent du dossier <code>code</code>.
       </p>
 
-      <h3>1. Installer les dépendances</h3>
-      <pre><code>pip install -r code/requirements.txt</code></pre>
-
-      <h3>2. Démarrer le simulateur</h3>
-      <pre><code>{"cd code\npython -m sim.server --port 8020 --scenario s1"}</code></pre>
-
-      <h3>3. Démarrer l'interface</h3>
-      <pre><code>{"cd code\npython agent_server.py --port 8100 --robot http://127.0.0.1:8020"}</code></pre>
+      <h3>Avec Docker Compose</h3>
       <p>
-        Ouvrez <code>http://127.0.0.1:8100</code>, puis saisissez <code>http://127.0.0.1:8020</code> dans
-        le champ d'adresse en haut de la page.
+        Docker Compose construit l'interface et lance l'agent, sans installer Python ni Node. Il faut
+        une machine Linux connectée au Tailscale de l'équipe.
+      </p>
+      <pre><code>{"cp .env.example .env\ndocker compose up -d --build"}</code></pre>
+      <p>
+        Avant la seconde commande, ajoutez la clé Oreus dans <code>.env</code>. Sans elle, l'agent lit
+        les consignes par mots-clés. Le site s'ouvre ensuite sur le port 8100 du serveur.
+      </p>
+      <Table
+        code={0}
+        head={["Commande", "Effet"]}
+        rows={[
+          ["docker compose logs -f", "Suivre le journal du serveur"],
+          ["git pull && docker compose up -d --build", "Mettre à jour"],
+          ["docker compose down", "Arrêter"],
+        ]}
+      />
+
+      <h3>Avec Python : installer</h3>
+      <pre><code>{"pip install -r requirements.txt\ncd ui\nnpm install\nnpm run build\ncd .."}</code></pre>
+
+      <h3>Avec Python : essayer sans robot</h3>
+      <pre><code>python -m clawbot serve --dry-run</code></pre>
+      <p>
+        Ouvrez <code>http://127.0.0.1:8100</code>. Les missions se jouent sur une scène simulée : le
+        vrai bras n'est jamais appelé.
       </p>
 
-      <h3>Modifier le front</h3>
+      <h3>Avec Python : piloter la sandbox</h3>
+      <pre><code>python -m clawbot serve</code></pre>
       <p>
-        Le serveur affiche la version compilée, pas le code source. Après une modification, relancez
-        la compilation :
+        L'ordinateur doit être connecté au Tailscale de l'équipe. L'adresse de la sandbox est déjà
+        remplie.
       </p>
-      <pre><code>{"cd code/ui\nnpm install\nnpm run build"}</code></pre>
 
       <h3>Des consignes à essayer</h3>
       <Table
-        head={["Consigne", "Ce qu'elle teste"]}
+        head={["Consigne", "Ce qu'elle montre"]}
         rows={[
           ["Dépose le cube bleu sur le plateau bleu.", "Le geste de base"],
-          ["Range tous les cubes sur les plateaux de même couleur.", "Un plan à plusieurs objets"],
-          ["Prends le cube bleu situé le plus près du cube jaune.", "Une relation dans l'espace"],
+          ["Range tous les cubes sur les plateaux de même couleur.", "Un tri à plusieurs objets"],
           ["Range les petits cubes par couleur, sauf le bleu le plus à droite qui va sur le plateau jaune.", "Une exception à la règle"],
+          ["Les grands cubes vont sur le plateau rouge.", "Une règle retenue, sans bouger le bras"],
+          ["Range la zone de travail et vérifie le résultat.", "L'autonomie et les questions"],
         ]}
       />
     </>

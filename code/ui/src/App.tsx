@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
 import { Logo } from "./charte/Logo";
 import { CameraFeed } from "./components/CameraFeed";
 import { CameraModal, type CameraTarget } from "./components/CameraModal";
@@ -7,15 +7,19 @@ import { InfoTip } from "./components/InfoTip";
 import { SettingsIcon, SettingsModal } from "./components/SettingsModal";
 import { StatsPanel } from "./components/StatsPanel";
 import {
-  applyStatsCommand,
+  activePreset,
+  ALL_FEEDS,
+  checkCommand,
+  DEFAULT_FEEDS,
   DEFAULT_LAYOUT_PRESET,
+  describeDisplayChange,
+  displayReducer,
   hasStatistics,
+  initialDisplay,
   isLayoutPreset,
-  presetAfterCommand,
-  presetAllowsStats,
-  presetLayout,
-  statsVisible,
-  type LayoutPreset,
+  visibleLayout,
+  type DisplayCommand,
+  type DisplayState,
 } from "./lib/layout";
 import { DEFAULT_SELECTION_MODE, runRequest, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
@@ -30,17 +34,14 @@ const LAYOUT_KEY = "clawbot:layout";
 const URL_KEY = "clawbot:robot";
 // v2: the old key saved every camera on each load, it would override the new default
 const CAMS_KEY = "clawbot:cameras:v2";
-const ALL_CAMS: CameraId[] = ["top", "gripper", "depth"];
-const DEFAULT_CAMS: CameraId[] = ["top"];
-
-function initialCameras(): CameraId[] {
+function initialFeeds(): CameraId[] {
   try {
     const saved = JSON.parse(localStorage.getItem(CAMS_KEY) ?? "null");
-    if (Array.isArray(saved)) return ALL_CAMS.filter((c) => saved.includes(c));
+    if (Array.isArray(saved)) return ALL_FEEDS.filter((c) => saved.includes(c));
   } catch {
     /* corrupted value: fall back to the default */
   }
-  return DEFAULT_CAMS;
+  return DEFAULT_FEEDS;
 }
 
 let nextMessageId = 1;
@@ -55,9 +56,10 @@ function probeImage(url: string): Promise<boolean> {
   });
 }
 
-function initialLayoutPreset(): LayoutPreset {
+/** At load: the default layout saved from the settings (never a temporary change made during a conversation). */
+function initialDisplayState(): DisplayState {
   const saved = localStorage.getItem(LAYOUT_KEY);
-  return isLayoutPreset(saved) ? saved : DEFAULT_LAYOUT_PRESET;
+  return initialDisplay(isLayoutPreset(saved) ? saved : DEFAULT_LAYOUT_PRESET, initialFeeds());
 }
 
 function initialTheme(): Theme {
@@ -70,24 +72,26 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [robotUrl, setRobotUrl] = useState(() => localStorage.getItem(URL_KEY) ?? "");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // presentation preference: what the dashboard may show (never what is available)
-  const [layoutPreset, setLayoutPreset] = useState<LayoutPreset>(initialLayoutPreset);
+  // single source of truth for what is wanted on screen: settings cards, ClawBot and the statistics tab all go
+  // through this reducer (lib/layout.ts); a ref mirrors it so a command can be confirmed from the state it produced
+  const [display, dispatchDisplay] = useReducer(displayReducer, undefined, initialDisplayState);
+  const displayRef = useRef(display);
+  useLayoutEffect(() => {
+    displayRef.current = display;
+  }, [display]);
   // how the agent server reads instructions (Oreus agent or keywords): no provider detail reaches the browser
   const [understanding, setUnderstanding] = useState<"oreus" | "rules" | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // missions sent and not finished yet: the operator may keep sending, the server queues the arm's work
   const [active, setActive] = useState(0);
   const busy = active > 0;
-  const [online, setOnline] = useState(false);
+  // last answer of the existing state polling, tied to the address it was for (settings pill, offline banners)
+  const [link, setLink] = useState<{ url: string; online: boolean } | null>(null);
   const [robot, setRobot] = useState<RobotState | null>(null);
-  // statistics panel preference (tab or agent command): open by default when cameras are on screen
-  const [statsOpen, setStatsOpen] = useState(true);
   const [camera, setCamera] = useState<CameraTarget | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   // speech-to-text available on the agent server (Oreus ASR key configured)
   const [dictation, setDictation] = useState(false);
-  // visible camera feeds, toggled by asking the agent ("Masque la caméra pince"); a hidden feed is not fetched
-  const [cameras, setCameras] = useState<CameraId[]>(initialCameras);
   // object selection mode, chosen in the settings window and kept for the whole conversation until the operator
   // changes it (a reload starts a new conversation, back to the default Manual Selection)
   const [selectionMode, setSelectionMode] = useState<SelectionMode>(DEFAULT_SELECTION_MODE);
@@ -112,13 +116,15 @@ export default function App() {
     localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
 
+  // only the default layout is saved (a card chosen in the settings); ClawBot's changes stay for the session
   useEffect(() => {
-    localStorage.setItem(LAYOUT_KEY, layoutPreset);
-  }, [layoutPreset]);
+    localStorage.setItem(LAYOUT_KEY, display.preset);
+  }, [display.preset]);
 
+  // camera feeds chosen by asking ClawBot (« Masque la caméra pince »), remembered as before
   useEffect(() => {
-    localStorage.setItem(CAMS_KEY, JSON.stringify(cameras));
-  }, [cameras]);
+    localStorage.setItem(CAMS_KEY, JSON.stringify(display.feeds));
+  }, [display.feeds]);
 
   // remembers the last robot URL typed by the operator
   useEffect(() => {
@@ -142,7 +148,7 @@ export default function App() {
         const so = data?.so101f;
         if (!alive) return;
         consecutiveFailures = 0;
-        setOnline(Boolean(so?.status?.connected ?? true));
+        setLink({ url: robotUrl, online: Boolean(so?.status?.connected ?? true) });
         const pose = so?.pose?.data ?? {};
         const jnt = so?.joints?.data ?? {};
         setRobot({
@@ -168,7 +174,7 @@ export default function App() {
           // state unreadable (the sandbox answers 500 when the arm rests): probe the camera relay
           const ok = await probeImage(`/camera/top?robot_url=${encodeURIComponent(robotUrl)}`);
           if (!alive) return;
-          setOnline(ok);
+          setLink({ url: robotUrl, online: ok });
           if (!ok) setRobot(null);
         }
       } finally {
@@ -185,7 +191,9 @@ export default function App() {
   }, [robotUrl]);
 
   // without an address, the sandbox is offline by definition
-  const connected = Boolean(robotUrl) && online;
+  // a new address is unknown until the polling answers for it: never « connected » just because it is filled in
+  const linkChecking = Boolean(robotUrl) && link?.url !== robotUrl;
+  const connected = Boolean(robotUrl) && link?.url === robotUrl && link.online;
 
   const allLogs = useMemo<LogEntry[]>(
     () => messages.flatMap((m) => m.log ?? []),
@@ -203,16 +211,37 @@ export default function App() {
   );
 
   // layout from real availability: a camera counts once it delivered a frame, statistics once there is data
-  const srcs = useMemo(() => cameras.map((id) => feeds[id].src), [cameras, feeds]);
+  // feeds keep being fetched while the section is hidden, so showing it again is immediate and availability stays true
+  const srcs = useMemo(() => display.feeds.map((id) => feeds[id].src), [display.feeds, feeds]);
   const { frames, lost } = useCameraFrames(srcs, connected);
-  const shownCameras = useMemo(() => cameras.filter((id) => frames[feeds[id].src]), [cameras, feeds, frames]);
+  const shownCameras = useMemo(() => display.feeds.filter((id) => frames[feeds[id].src]), [display.feeds, feeds, frames]);
   const statsAvailable = useMemo(() => hasStatistics(robot, compute), [robot, compute]);
-  // the preset decides what may be shown; availability still decides what can be (no empty area, no placeholder)
-  const statsAllowed = statsAvailable && presetAllowsStats(layoutPreset);
-  const layout = presetLayout(layoutPreset, shownCameras.length > 0, statsAvailable);
-  const showStats = statsVisible(layout, statsAllowed, statsOpen);
+  // wanted (display) crossed with available: no empty area, no placeholder
+  const layout = visibleLayout(display, shownCameras.length > 0, statsAvailable);
+  const showStats = display.stats && statsAvailable;
   const statsPanel = layout === "cameras" && showStats;
-  const camerasShown = layout === "cameras";
+  const availableRef = useRef({ cameras: false, stats: false });
+  useLayoutEffect(() => {
+    availableRef.current = { cameras: shownCameras.length > 0, stats: statsAvailable };
+  }, [shownCameras, statsAvailable]);
+
+  /**
+   * Applies a display command (ClawBot or the statistics tab) to the central state and returns the confirmation of
+   * what really changed. An invalid command changes nothing and says so.
+   */
+  const applyDisplay = useCallback((raw: unknown, source: "agent" | "tab"): { ok: boolean; text: string } => {
+    let command: DisplayCommand;
+    try {
+      command = checkCommand(raw);
+    } catch (err) {
+      return { ok: false, text: `Je n'ai pas pu modifier l'affichage (${(err as Error).message}) : il reste tel quel.` };
+    }
+    const before = displayRef.current;
+    const after = displayReducer(before, { type: "command", command, source });
+    dispatchDisplay({ type: "command", command, source });
+    displayRef.current = after; // successive commands before the next render build on this one
+    return { ok: true, text: describeDisplayChange(before, after, availableRef.current) };
+  }, []);
 
   /**
    * Runs a mission on the agent server and follows it live: the server streams
@@ -254,51 +283,48 @@ export default function App() {
       }
       if (!result) throw new Error("flux interrompu avant la fin de la mission");
       const final = result;
-      const ui = final.ui;
-      if (ui?.cameras) {
-        const named = ui.cameras.includes("all") ? ALL_CAMS : (ui.cameras as CameraId[]);
-        setCameras((cur) => ALL_CAMS.filter((c) => (named.includes(c) ? ui.show === true : cur.includes(c))));
-      }
-      // statistics command: a UI state change, not only a text confirmation
-      if (ui) setStatsOpen((cur) => applyStatsCommand(cur, ui));
-      // asking to show something the layout preset hides brings it on screen
-      if (ui) setLayoutPreset((cur) => presetAfterCommand(cur, ui));
+      // display command: applied to the dashboard first, then confirmed from the state it really produced
+      const shown = final.ui && !final.question ? applyDisplay(final.ui, "agent") : null;
       patch((m) => ({
         ...m,
         live: false,
         choices: final.question ? final.choices : undefined,
-        kind: final.error ? "bad" : final.question ? "ask" : final.ok ? "ok" : "bad",
-        text: final.error ?? final.question ?? final.verification ?? (final.ok ? "Mission terminée." : "Mission interrompue."),
+        kind: final.error ? "bad" : final.question ? "ask" : shown ? (shown.ok ? "ok" : "bad") : final.ok ? "ok" : "bad",
+        text:
+          final.error ??
+          final.question ??
+          shown?.text ??
+          final.verification ??
+          (final.ok ? "Mission terminée." : "Mission interrompue."),
       }));
     } catch (err) {
       patch((m) => ({ ...m, live: false, kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
     } finally {
       setActive((n) => n - 1);
     }
-  }, []);
+  }, [applyDisplay]);
 
   const send = useCallback(
     (text: string) => {
       setMessages((prev) => [...prev, { id: nextMessageId++, role: "user", text }]);
-      // the dashboard as the operator sees it, so a display command is answered for the real layout
-      // what the dashboard can show: a « show » command switches the preset to a layout that includes it
-      const display = { cameras: shownCameras.length > 0, stats: statsAvailable };
-      return stream("/run", { ...runRequest(text, robotUrl, selectionMode), display });
+      return stream("/run", runRequest(text, robotUrl, selectionMode));
     },
-    [robotUrl, selectionMode, stream, shownCameras, statsAvailable],
+    [robotUrl, selectionMode, stream],
   );
 
   // examples: each scenario's instruction, plus the agent's own commands (load a scenario, toggle a camera)
   const suggestions = useMemo(() => {
     const list = scenarios.map((s) => s.consigne);
     if (scenarios.length) list.splice(1, 0, `Charge le scénario ${scenarios[0].id}`);
-    list.push(cameras.includes("gripper") ? "Masque la caméra pince" : "Affiche la caméra pince");
-    // the statistics tab only exists next to the cameras
-    if (camerasShown && statsAllowed) {
-      list.push(statsOpen ? "Masque les statistiques" : "Affiche les statistiques");
+    // display commands for the layout in force: the same state as the settings cards
+    const preset = activePreset(display);
+    if (preset === "chat") list.push("Affiche les caméras", "Affiche les caméras et les statistiques");
+    else {
+      if (display.cameras) list.push(display.feeds.includes("gripper") ? "Masque la caméra pince" : "Affiche la caméra pince");
+      list.push(display.stats ? "Masque les statistiques" : "Affiche les statistiques", "Affiche uniquement le chatbot");
     }
     return list;
-  }, [scenarios, cameras, camerasShown, statsAllowed, statsOpen]);
+  }, [scenarios, display]);
 
   return (
     <div className="app">
@@ -366,15 +392,15 @@ export default function App() {
             aria-label={layout === "statistics" ? "Statistiques" : "Caméras"}
           >
             {/* the tab only exists next to the cameras, and only when there are statistics to show */}
-            {layout === "cameras" && statsAllowed && (
+            {layout === "cameras" && statsAvailable && (
               <button
                 type="button"
-                className={`drawer-toggle ${statsOpen ? "drawer-toggle--open" : ""}`}
-                onClick={() => setStatsOpen((v) => !v)}
-                aria-expanded={statsOpen}
+                className={`drawer-toggle ${display.stats ? "drawer-toggle--open" : ""}`}
+                onClick={() => applyDisplay({ stats: !display.stats }, "tab")}
+                aria-expanded={display.stats}
                 aria-controls="stats-panel"
-                aria-label={statsOpen ? "Masquer les statistiques" : "Afficher les statistiques"}
-                title={statsOpen ? "Masquer les statistiques" : "Afficher les statistiques"}
+                aria-label={display.stats ? "Masquer les statistiques" : "Afficher les statistiques"}
+                title={display.stats ? "Masquer les statistiques" : "Afficher les statistiques"}
               >
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path
@@ -426,8 +452,11 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         robotUrl={robotUrl}
         onRobotUrlChange={setRobotUrl}
-        layoutPreset={layoutPreset}
-        onLayoutPresetChange={setLayoutPreset}
+        connected={connected}
+        linkChecking={linkChecking}
+        activeLayout={activePreset(display)}
+        defaultLayout={display.preset}
+        onLayoutPresetChange={(preset) => dispatchDisplay({ type: "preset", preset })}
         selectionMode={selectionMode}
         onSelectionModeChange={setSelectionMode}
         understanding={understanding}

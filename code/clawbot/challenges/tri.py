@@ -16,7 +16,7 @@ import re
 import numpy as np
 
 from ..perception import point_in_tray
-from .manipulation import ALLOWED, Ambiguity, NotFound, canon, describe, find_same, select
+from .manipulation import ALLOWED, OBJ_ONLY, Ambiguity, NotFound, canon, describe, find_same, fits, same_sort, select
 
 SAME = "same"  # destination « plateau de même couleur que le cube »
 KEEP = "keep"  # destination « ne pas bouger » (réponse « laisse-le » à une question de l'agent)
@@ -42,6 +42,8 @@ def _cube_spec(text: str) -> dict:
             spec["color"] = w
         elif w in ("petit", "grand"):
             spec["size"] = w
+        elif w in ("cube", "boule"):
+            spec["shape"] = w
     for side in ("droite", "gauche", "milieu"):
         if side in text:
             spec["side"] = side
@@ -54,14 +56,19 @@ def clause_rules(t: str) -> list[dict]:
 
     « les grands cubes sur le plateau rouge et les petits sur le bleu » -> 2 règles ; « le bleu le plus à droite qui va
     sur le plateau jaune » -> 1 règle (côté compris)."""
-    rules = []
+    rules, shape = [], None
     for clause in re.split(r"\bet\b|,|;|\bsauf\b|\bmais\b", t):
         m = re.search(r"\b(sur|dans)\b", clause)
         if not m:
             continue
-        tray = {k: v for k, v in _cube_spec(clause[m.end():]).items() if k != "size"}
+        tray = {k: v for k, v in _cube_spec(clause[m.end():]).items() if k not in OBJ_ONLY}
+        cube = _cube_spec(clause[:m.start()])
+        # « les grandes boules sur le rouge et les petites sur le bleu » : les petites boules
+        if shape and "shape" not in cube and not re.search(r"\bobjet\b", clause[:m.start()]):
+            cube["shape"] = shape
+        shape = cube.get("shape")
         if tray:
-            rules.append({"cube": _cube_spec(clause[:m.start()]), "tray": tray})
+            rules.append({"cube": cube, "tray": tray})
     return rules
 
 
@@ -103,7 +110,7 @@ def from_llm(answer: dict) -> dict:
             if v not in ALLOWED.get(k, ()):
                 raise ValueError(f"cube.{k} = {v!r} non reconnu")
         for k, v in tray.items():
-            if k == "size" or (v not in ALLOWED.get(k, ()) and not (k == "color" and v in (SAME, KEEP))):
+            if k in OBJ_ONLY or (v not in ALLOWED.get(k, ()) and not (k == "color" and v in (SAME, KEEP))):
                 raise ValueError(f"tray.{k} = {v!r} non reconnu")
         out.append({"cube": cube, "tray": tray})
     return {"action": "sort", "rules": out}
@@ -112,7 +119,9 @@ def from_llm(answer: dict) -> dict:
 def describe_rule(rule: dict) -> str:
     c = rule["cube"]
     side = {"gauche": " (le plus à gauche)", "droite": " (le plus à droite)", "milieu": " (celui du milieu)"}
-    cubes = " ".join(["les"] + ([c["size"] + "s"] if c.get("size") else []) + ["cubes"]
+    boule = c.get("shape") == "boule"
+    cubes = " ".join(["les"] + ([c["size"] + ("es" if boule else "s")] if c.get("size") else [])
+                     + ["boules" if boule else "cubes" if c.get("shape") else "objets"]
                      + ([c["color"] + "s"] if c.get("color") else [])) + side.get(c.get("side"), "")
     if rule["tray"].get("color") == SAME:
         return f"{cubes} sur le plateau de leur couleur"
@@ -128,7 +137,7 @@ def describe_goal(goal: dict) -> str:
 # ---------------------------------------------------------------- planification
 
 def _same_kind(cube: dict, spec: dict) -> bool:
-    return all(cube.get(k) == v for k, v in spec.items() if k in ("color", "size"))
+    return fits(cube, spec)
 
 
 def _matches(cube: dict, spec: dict, cubes: list[dict]) -> bool:
@@ -232,7 +241,7 @@ def capacity_issues(scene: dict, rules: list[dict]) -> list[str]:
 
 
 def name(cube: dict) -> str:
-    return f"{cube['size']} {cube['color']}"
+    return f"{cube['size']} {cube['color']}" + (" (boule)" if cube.get("shape") == "boule" else "")
 
 
 # ---------------------------------------------------------------- exécution
@@ -248,6 +257,9 @@ def solve(ctx, goal: dict, scene: dict, rounds: int = 2) -> dict:
     ctx.think(f"J'applique les règles aux {len(scene['cubes'])} cubes visibles : {n_total} à déplacer, "
               f"{len(targeted) - n_total - len(left)} déjà au bon endroit ou à laisser"
               + (f", {len(left)} sans plateau possible" if left else "") + ".")
+    if not targeted:  # « range les boules rouges » sans boule rouge en vue : ce n'est pas une réussite
+        raise NotFound(f"Je ne vois aucun objet qui corresponde à la consigne ({describe_goal(goal)}) : "
+                       f"lequel voulez-vous que je range ?")
     for cube, why in left:
         ctx.think(f"Je laisse {cube['id']} en place : {why}.")
     for issue in capacity_issues(scene, rules):
@@ -367,17 +379,17 @@ def evaluate(attendu: dict, initial: dict, final: dict) -> dict:
         except NotFound:
             still.append(cube)
             continue
-        key = (cube["color"], cube["size"], tray["id"])
+        key = (cube["color"], cube["size"], cube.get("shape", "cube"), tray["id"])
         expected[key] = expected.get(key, 0) + 1
         targets[tray["id"]] = tray
     missing, present = [], []
-    for (color, size, tray_id), n in expected.items():
-        seen = sum(1 for c in final["cubes"] if c["color"] == color and c["size"] == size
-                   and point_in_tray(c["xyz"], targets[tray_id]))
+    for (color, size, shape, tray_id), n in expected.items():
+        sort = {"color": color, "size": size, "shape": shape}
+        seen = sum(1 for c in final["cubes"] if fits(c, sort) and point_in_tray(c["xyz"], targets[tray_id]))
+        what = f"{size} {color}" + (" (boule)" if shape == "boule" else "")
         (present if seen >= n else missing).append(
-            f"{n} {size} {color} dans {tray_id}" if seen >= n else f"{n - seen} {size} {color} manquant(s) dans {tray_id}")
+            f"{n} {what} dans {tray_id}" if seen >= n else f"{n - seen} {what} manquant(s) dans {tray_id}")
     moved = [c["id"] for c in still
-             if not any(c2["color"] == c["color"] and c2["size"] == c["size"]
-                        and math.dist(c2["xyz"][:2], c["xyz"][:2]) < 0.02 for c2 in final["cubes"])]
+             if not any(same_sort(c2, c) and math.dist(c2["xyz"][:2], c["xyz"][:2]) < 0.02 for c2 in final["cubes"])]
     return {"ok": not missing, "cubes_attendus": sum(expected.values()), "manquants": missing, "presents": present,
             "deplaces": moved, "sans_plateau": [c["id"] for c, _ in left]}

@@ -4,11 +4,15 @@ export interface LogEntry {
   ts: number;
   event: string;
   detail: string;
+  /** Oreus tokens really consumed by this step (usage.total_tokens), when it called the agent */
+  tokens?: number;
 }
 
 export interface RunResult {
   ok: boolean;
   question: string | null;
+  /** clickable answers to the question: one per candidate object */
+  choices?: string[];
   steps: string[];
   verification: string | null;
   log: LogEntry[];
@@ -48,6 +52,8 @@ export interface ChatMessage {
   text: string;
   /** reasoning log attached to this message */
   log?: LogEntry[];
+  /** answers offered with a question, sent back as a message when clicked */
+  choices?: string[];
   /** mission still running: the log grows as the agent acts */
   live?: boolean;
 }

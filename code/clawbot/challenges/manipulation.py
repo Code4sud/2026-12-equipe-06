@@ -15,6 +15,11 @@ from ..perception import point_in_tray
 
 COLORS = {"bleu": "bleu", "rouge": "rouge", "jaune": "jaune", "vert": "vert"}
 SIZES = {"grand": "grand", "gros": "grand", "petit": "petit"}
+SHAPES = ("cube", "boule")  # « objet » ne fixe pas la forme
+OBJECT = r"\b(cube|boule|objet)\b"
+# verbes d'une consigne de saisie : avec eux, un objet au nom inconnu (« prends le stylo ») est une question, pas une erreur
+ACTION = r"\b(?:prend|attrap|saisi|depos|pose|met|plac|deplac|amen|apport|ramass|soulev|leve)\w*"
+NAMED = r"(?:\bl'|\b(?:le|la|les|un|une|ce|cet|cette)\s+)(?:(?:grand|petit)\s+)?([a-z]+)"
 
 
 class Ambiguity(Exception):
@@ -28,7 +33,9 @@ class NotFound(Ambiguity):
 # synonymes ramenés au vocabulaire de la perception (texte sans accents, en minuscules)
 SYNONYMS = [
     (r"plate-?formes?|bacs?|plaques?|zones?(?! de travail)|supports?|socles?|tablettes?|paniers?|receptacles?", "plateau"),
-    (r"boites?|blocs?|briques?|pieces?|caisses?|cubes?", "cube"),
+    (r"boites?|blocs?|briques?|caisses?|cubes?", "cube"),
+    (r"spheres?|balles?|billes?|boules?", "boule"),
+    (r"objets?|pieces?|elements?", "objet"),  # sans forme : cube ou boule
     (r"azur|marine|cyan|ciel|bleue?s?", "bleu"),
     (r"ecarlates?|bordeaux|carmin|vermillon|cerises?|rouges?", "rouge"),
     (r"dore(e|es|s)?|citron|moutarde|jaunes?", "jaune"),
@@ -60,6 +67,8 @@ def _spec(text: str) -> dict:
             spec["color"] = COLORS.get(root) or COLORS[w]
         if root in SIZES or w in SIZES:
             spec["size"] = SIZES.get(root) or SIZES[w]
+        if w in SHAPES:
+            spec["shape"] = w
     if "droite" in text:
         spec["side"] = "droite"
     elif "gauche" in text:
@@ -73,9 +82,12 @@ def parse(instruction: str) -> dict:
     t = canon(instruction)
     m = re.search(r"\b(sur|dans)\b", t)
     cube_txt, tray_txt = (t[:m.start()], t[m.end():]) if m else (t, "")
-    if "cube" not in cube_txt:
-        raise Ambiguity("je ne trouve pas de cube dans la consigne")
     goal = {"action": "place" if tray_txt else "take", "cube": _spec(cube_txt)}
+    if not re.search(OBJECT, cube_txt):
+        if not re.search(ACTION, cube_txt):
+            raise Ambiguity("je ne trouve pas d'objet (cube ou boule) dans la consigne")
+        named = re.search(NAMED, cube_txt)  # solve() demandera lequel, une fois la scène vue
+        goal["cube"]["unknown"] = named.group(1) if named else "objet"
     if tray_txt:
         if "plateau" not in tray_txt:
             raise Ambiguity("la destination n'est pas un plateau")
@@ -83,7 +95,9 @@ def parse(instruction: str) -> dict:
     return goal
 
 
-ALLOWED = {"color": set(COLORS.values()), "size": {"petit", "grand"}, "side": {"gauche", "droite", "milieu"}}
+ALLOWED = {"color": set(COLORS.values()), "size": {"petit", "grand"}, "side": {"gauche", "droite", "milieu"},
+           "shape": set(SHAPES)}
+OBJ_ONLY = ("size", "shape")  # critères qu'un plateau n'a pas
 
 
 def from_llm(answer: dict) -> dict:
@@ -100,15 +114,26 @@ def from_llm(answer: dict) -> dict:
             raise ValueError(f"{key} manquant dans {answer}")
         spec = {k: v for k, v in spec.items() if v is not None}
         for k, v in spec.items():
-            if v not in ALLOWED.get(k, ()) or (key == "tray" and k == "size"):
+            if v not in ALLOWED.get(k, ()) or (key == "tray" and k in OBJ_ONLY):
                 raise ValueError(f"{key}.{k} = {v!r} non reconnu")
         goal[key] = spec
     return goal
 
 
+def fits(obj: dict, spec: dict) -> bool:
+    """L'objet a-t-il la couleur, la taille et la forme demandées ? (objet sans forme connue = cube)"""
+    return all((obj.get("shape", "cube") if k == "shape" else obj.get(k)) == v
+               for k, v in spec.items() if k in ("color", "size", "shape"))
+
+
+def same_sort(a: dict, b: dict) -> bool:
+    """Même couleur, même taille, même forme : de quoi retrouver un objet d'une perception à l'autre."""
+    return fits(a, {k: b.get(k, "cube" if k == "shape" else None) for k in ("color", "size", "shape")})
+
+
 def select(objs: list[dict], spec: dict, what: str) -> dict:
-    """Filtre par couleur/taille, puis départage par côté (gauche/droite = image du dessus)."""
-    cands = [o for o in objs if all(o.get(k) == v for k, v in spec.items() if k in ("color", "size"))]
+    """Filtre par couleur/taille/forme, puis départage par côté (gauche/droite = image du dessus)."""
+    cands = [o for o in objs if fits(o, spec)]
     cands.sort(key=lambda o: o["px"][0])
     side = spec.get("side")
     if cands and side == "gauche":
@@ -120,10 +145,47 @@ def select(objs: list[dict], spec: dict, what: str) -> dict:
             raise Ambiguity(f"pas de {what} au milieu parmi {len(cands)}")
         cands = [cands[len(cands) // 2]]
     if not cands:
-        raise NotFound(f"aucun {what} ne correspond à {spec} dans la scène")
+        e = NotFound(f"aucun {what} ne correspond à {spec} dans la scène")
+        e.what, e.options = what, options(objs, objs, what)  # proposer ce qui est visible
+        raise e
     if len(cands) > 1:
-        raise Ambiguity(f"{len(cands)} {what}s correspondent à {spec} : lequel ? ({', '.join(o['id'] for o in cands)})")
+        e = Ambiguity(f"{len(cands)} {what}s correspondent à {spec} : lequel ? ({', '.join(o['id'] for o in cands)})")
+        e.what, e.options = what, options([o for o in objs if fits(o, spec)], objs, what)
+        raise e
     return cands[0]
+
+
+def precise(goal: dict, key: str, answer: str) -> dict | None:
+    """Réponse tapée à « lequel ? » (« celui de gauche », « le grand rouge ») -> objectif précisé ;
+    None si le message est une nouvelle consigne ou ne désigne rien."""
+    t = canon(answer)
+    if re.search(ACTION, t) or re.search(r"\b(sur|dans)\b", t):
+        return None
+    spec = {k: v for k, v in _spec(t).items() if not (key == "tray" and k in OBJ_ONLY)}
+    if not spec:
+        return None
+    return {**goal, key: {**{k: v for k, v in goal[key].items() if k != "unknown"}, **spec}}
+
+
+def options(cands: list[dict], objs: list[dict], what: str) -> list[dict]:
+    """Une description par candidat qui le désigne seul parmi objs (couleur, taille, forme, puis côté).
+    shortcut: au-delà de 3 objets identiques, ceux du milieu n'ont pas de description ; les désigner autrement si besoin."""
+    out = []
+    for o in cands:
+        spec = {k: o[k] for k in ("color", "size") if o.get(k) and not (what == "plateau" and k in OBJ_ONLY)}
+        if what != "plateau" and o.get("shape") == "boule":
+            spec["shape"] = "boule"
+        twins = sorted((t for t in objs if fits(t, spec)), key=lambda t: t["px"][0])
+        if len(twins) > 1:
+            i = twins.index(o)
+            side = "gauche" if i == 0 else "droite" if i == len(twins) - 1 else \
+                "milieu" if len(twins) == 3 else None
+            if side is None:
+                continue
+            spec["side"] = side
+        if spec not in out:
+            out.append(spec)
+    return out
 
 
 SIDE_TXT = {"gauche": "le plus à gauche", "droite": "le plus à droite", "milieu": "du milieu"}
@@ -131,6 +193,12 @@ SIDE_TXT = {"gauche": "le plus à gauche", "droite": "le plus à droite", "milie
 
 def describe(spec: dict, what: str) -> str:
     """{'color': 'jaune', 'size': 'grand'} -> « le grand cube jaune » (pour expliquer, pas pour décider)."""
+    if spec.get("unknown"):
+        return "cet objet" if spec["unknown"] == "objet" else f"l'objet « {spec['unknown']} »"
+    if what == "cube" and spec.get("shape") == "boule":
+        words = ["la"] + ([spec["size"] + "e"] if spec.get("size") else []) + ["boule"] \
+            + ([spec["color"]] if spec.get("color") else [])
+        return " ".join(words + ([SIDE_TXT[spec["side"]].replace("le plus", "la plus")] if spec.get("side") else []))
     words = ["le"] + ([spec["size"]] if spec.get("size") else []) + [what] + ([spec["color"]] if spec.get("color") else [])
     if spec.get("side"):
         words.append(SIDE_TXT[spec["side"]] if what == "cube" or spec.get("color") else
@@ -144,15 +212,16 @@ def describe_goal(goal: dict) -> str:
 
 
 def describe_scene(scene: dict) -> str:
-    cubes = ", ".join(f"{c['size']} {c['color']}" for c in scene["cubes"]) or "aucun"
+    cubes = ", ".join(f"{c['size']} {c['color']}" + (" (boule)" if c.get("shape") == "boule" else "")
+                      for c in scene["cubes"]) or "aucun"
     trays = ", ".join(t["color"] for t in scene["trays"]) or "aucun"
     return f"{len(scene['cubes'])} cube(s) ({cubes}) et {len(scene['trays'])} plateau(x) ({trays})"
 
 
 def explain_choice(objs: list[dict], spec: dict, what: str, chosen: dict) -> str:
     """Pourquoi select() a retenu cet objet, en une phrase."""
-    attrs = {k: v for k, v in spec.items() if k in ("color", "size")}
-    cands = [o for o in objs if all(o.get(k) == v for k, v in attrs.items())]
+    attrs = {k: v for k, v in spec.items() if k in ("color", "size", "shape")}
+    cands = [o for o in objs if fits(o, attrs)]
     plural = what + ("x" if what.endswith("au") else "s")
     if not attrs:
         head = f"La consigne ne donne pas la couleur du {what} : je compare les {len(cands)} {plural} visibles"
@@ -168,7 +237,7 @@ def find_same(scene: dict, cube: dict, max_dist: float = 0.03) -> dict | None:
     """Retrouve un cube (même couleur et taille) près de sa position précédente."""
     best = None
     for c in scene["cubes"]:
-        if c["color"] == cube["color"] and c["size"] == cube["size"]:
+        if same_sort(c, cube):
             d = ((c["xyz"][0] - cube["xyz"][0]) ** 2 + (c["xyz"][1] - cube["xyz"][1]) ** 2) ** 0.5
             if d <= max_dist and (best is None or d < best[0]):
                 best = (d, c)
@@ -197,6 +266,11 @@ def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
     return q
 
 
+def the(obj: dict) -> str:
+    """« le cube » ou « la boule », pour les messages de l'agent."""
+    return "la boule" if obj.get("shape") == "boule" else "le cube"
+
+
 def holds(ctx, cube: dict, angle: float | None, label: str) -> tuple[bool, float, bool]:
     """Caméra de pince et angle des mâchoires : le cube est-il entre les mâchoires ? Rend (tenu, part de couleur, vide)."""
     frac = ctx.held_fraction(cube["color"], label)
@@ -212,12 +286,12 @@ def check_transport(ctx, cube: dict) -> bool:
     if held:
         ctx.log("vérification", "cube toujours tenu au-dessus du plateau")
         ctx.think(f"Au-dessus du plateau, la caméra de la pince voit encore {frac:.0%} de {cube['color']} entre les "
-                  f"mâchoires : le cube n'a pas glissé pendant le transport, je le pose.")
+                  f"mâchoires : {the(cube)} n'a pas glissé de la pince pendant le transport, je {the(cube)[:2]} pose.")
         return True
     ctx.log("vérification", "cube perdu pendant le transport")
     ctx.think(("Les mâchoires se sont refermées à fond" if empty else
                f"La caméra de la pince ne voit plus que {frac:.0%} de {cube['color']}")
-              + " : le cube a glissé pendant le transport. Je n'ouvre pas la pince et je regarde la table.")
+              + f" : {the(cube)} a glissé de la pince pendant le transport. Je n'ouvre pas la pince et je regarde la table.")
     return False
 
 
@@ -231,10 +305,11 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
         q_grasp = jaw_pose(rb, (x, y), cfg.z_table + GRASP_HEIGHT, side, yaw)
         q_above = jaw_pose(rb, (x, y), z_top + APPROACH, side, yaw)
         ctx.log("plan", f"essai {attempt} : saisie du cube centré en ({x:.3f}, {y:.3f}), mâchoires à {yaw:.0f}°")
-        ctx.think(f"{'Premier essai' if attempt == 1 else f'Essai {attempt}'} : le cube ({side * 1000:.0f} mm de côté) est à "
-                  f"{x * 100:.1f} cm devant et {y * 100:+.1f} cm de côté, tourné de {yaw:.0f}°. J'aligne les mâchoires "
-                  f"sur ses faces, j'approche par le dessus puis je descends à {GRASP_HEIGHT * 100:.0f} cm de la table "
-                  f"pour ne pas la toucher.")
+        size = f"{cube['height_mm']:.0f} mm de diamètre" if cube.get("shape") == "boule" else f"{side * 1000:.0f} mm de côté"
+        ctx.think(f"{'Premier essai' if attempt == 1 else f'Essai {attempt}'} : {the(cube)} ({size}) est à "
+                  f"{x * 100:.1f} cm devant et {y * 100:+.1f} cm de côté. J'oriente les mâchoires à {yaw:.0f}°"
+                  + (", " if cube.get("shape") == "boule" else " sur ses faces, ")
+                  + f"j'approche par le dessus puis je descends à {GRASP_HEIGHT * 100:.0f} cm de la table pour ne pas la toucher.")
         rb.gripper(cfg.gripper_open)
         rb.go(q_above, "au-dessus du cube :")
         rb.go(q_grasp, "en position de saisie :")
@@ -244,22 +319,22 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
         held, frac, empty = holds(ctx, cube, angle, f"pince après saisie et levée (essai {attempt})")
         if held:
             ctx.log("vérification", "saisie réussie : le cube est entre les mâchoires")
-            ctx.think(f"Cube levé, la caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en "
-                      f"faut plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens le cube.")
+            ctx.think(f"Bras levé, la caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en "
+                      f"faut plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens {the(cube)}.")
             return cube, angle, None
         ctx.log("vérification", "saisie ratée : nouvelle perception de la scène")
         ctx.think(("La pince s'est refermée complètement : je n'ai rien attrapé." if empty else
-                   f"Je ne vois que {frac:.0%} de {cube['color']} entre les mâchoires : le cube n'est pas pris.")
-                  + " Je replie le bras et je regarde à nouveau la table, car le cube a pu bouger.")
+                   f"Je ne vois que {frac:.0%} de {cube['color']} entre les mâchoires : je n'ai pas saisi {the(cube)}.")
+                  + f" Je replie le bras et je regarde à nouveau la table, car {the(cube)} a pu bouger.")
         rb.gripper(cfg.gripper_open)
         ctx.park()
         after = ctx.observe_stable(f"après saisie ratée (essai {attempt})")
         moved = find_same(after, cube, max_dist=0.10)
         if moved is None:
-            ctx.think("Je ne retrouve plus le cube à moins de 10 cm de sa position : j'arrête plutôt que de deviner.")
+            ctx.think(f"Je ne retrouve plus {the(cube)} à moins de 10 cm de sa position : j'arrête plutôt que de deviner.")
             return None, None, "cube perdu de vue après une saisie ratée"
         shift = ((moved["xyz"][0] - x) ** 2 + (moved["xyz"][1] - y) ** 2) ** 0.5
-        ctx.think(f"Je retrouve le cube à {shift * 100:.1f} cm de sa position précédente : je recommence la saisie.")
+        ctx.think(f"Je retrouve {the(cube)} à {shift * 100:.1f} cm de sa position précédente : je recommence la saisie.")
         cube = moved
     return None, None, f"saisie impossible après {max_attempts} essais"
 
@@ -287,6 +362,14 @@ def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> 
 
 def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
     """Comprendre -> percevoir -> planifier -> agir -> vérifier, avec reprise sur échec de saisie."""
+    if goal["cube"].get("unknown"):  # objet que la perception ne sait pas nommer : demander lequel, scène vue
+        known = {k: v for k, v in goal["cube"].items() if k != "unknown"}
+        cands = [o for o in scene["cubes"] if fits(o, known)] or scene["cubes"]
+        e = Ambiguity(f"Je ne sais pas reconnaître {describe(goal['cube'], 'cube')} : je ne vois que des cubes et des "
+                      f"boules. Lequel voulez-vous dire ? Choisissez-le ci-dessous ou situez-le (à gauche, à droite, "
+                      f"au milieu, le grand, le rouge…).")
+        e.what, e.options = "cube", options(cands, scene["cubes"], "cube")
+        raise e
     cube = select(scene["cubes"], goal["cube"], "cube")
     tray = select(scene["trays"], goal["tray"], "plateau") if goal["action"] == "place" else None
     ctx.log("décision", f"cube visé : {cube['id']} en {cube['xyz']}" + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))
@@ -300,41 +383,39 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
         if cube is None:
             return {"ok": False, "cause": cause}
         if goal["action"] == "take":
-            ctx.think("Contrôle final : la caméra de la pince confirme que je tiens le cube, bras levé. La consigne "
-                      "demandait seulement de le prendre : c'est fait, je le garde en main.")
+            ctx.think(f"Contrôle final : la caméra de la pince confirme que je tiens {the(cube)}, bras levé. La consigne "
+                      f"demandait seulement de {the(cube)[:2]} prendre : c'est fait, je le garde en main.")
             return {"ok": True, "cube": cube}
-        ctx.think(f"Je transporte le cube au-dessus de {tray['id']} ; avant d'ouvrir je vérifie à la caméra de pince "
-                  f"qu'il est toujours tenu, puis je le pose à {RELEASE_GAP * 1000:.0f} mm du fond et je replie le bras "
+        ctx.think(f"Je transporte {the(cube)} au-dessus de {tray['id']} ; avant d'ouvrir je vérifie à la caméra de pince "
+                  f"que je {the(cube)[:2]} tiens toujours, puis je {the(cube)[:2]} pose à {RELEASE_GAP * 1000:.0f} mm du fond et je replie le bras "
                   f"pour que la caméra du dessus voie le résultat.")
         if ctx.drop(cube, tray):
             break
         ctx.park()
         fallen = ctx.observe_stable("après la chute du cube en transport")
         # le cube tombé est celui de même sorte qui n'est plus à une place connue ; le plus proche du plateau
-        loose = [c for c in fallen["cubes"] if c["color"] == cube["color"] and c["size"] == cube["size"]
-                 and find_same(scene, c, max_dist=0.015) is None]
+        loose = [c for c in fallen["cubes"] if same_sort(c, cube) and find_same(scene, c, max_dist=0.015) is None]
         if not loose or transport == 2:
             return {"ok": False, "cause": "le cube a glissé de la pince pendant le transport"
                                           + ("" if loose else " et je ne le retrouve pas sur la table")}
         cube = min(loose, key=lambda c: (c["xyz"][0] - tray["xyz"][0]) ** 2 + (c["xyz"][1] - tray["xyz"][1]) ** 2)
-        ctx.think(f"Je retrouve le cube tombé en ({cube['xyz'][0]:.3f}, {cube['xyz'][1]:.3f}) : je le reprends.")
+        ctx.think(f"Je retrouve {the(cube)} au sol en ({cube['xyz'][0]:.3f}, {cube['xyz'][1]:.3f}) : je le reprends.")
     else:
         return {"ok": False, "cause": "le cube a glissé de la pince pendant le transport"}
     ctx.park()
     final = ctx.observe("contrôle final")
     tx, ty = tray["xyz"][:2]
-    placed = [c for c in final["cubes"] if c["color"] == cube["color"] and c["size"] == cube["size"]
-              and point_in_tray(c["xyz"], tray)]
+    placed = [c for c in final["cubes"] if same_sort(c, cube) and point_in_tray(c["xyz"], tray)]
     # les autres cubes doivent être restés à leur place (2 cm de tolérance de perception)
     bumped = [c for c in scene["cubes"] if c is not target and find_same(final, c, max_dist=0.02) is None]
-    others = (f" Les {len(scene['cubes']) - 1} autres cubes n'ont pas bougé." if not bumped else
+    others = (f" Les {len(scene['cubes']) - 1} autres objets n'ont pas bougé." if not bumped else
               f" Attention : {', '.join(c['size'] + ' ' + c['color'] for c in bumped)} a/ont bougé de plus de 2 cm.")
     if placed:
         ctx.log("vérification", f"réussi : {placed[0]['id']} est dans {tray['id']}"
                                 + (f" ; déplacés par mégarde : {[c['id'] for c in bumped]}" if bumped else ""))
         gap = ((placed[0]["xyz"][0] - tx) ** 2 + (placed[0]["xyz"][1] - ty) ** 2) ** 0.5
-        ctx.think(f"Contrôle final sur l'image du dessus : le cube est dans le plateau, à {gap * 100:.1f} cm de son "
+        ctx.think(f"Contrôle final sur l'image du dessus : {the(cube)} est dans le plateau, à {gap * 100:.1f} cm de son "
                   f"centre : la tâche est faite.{others}")
         return {"ok": True, "cube": cube, "tray": tray}
-    ctx.think(f"Contrôle final sur l'image du dessus : je ne vois pas le cube dans le plateau visé.{others}")
+    ctx.think(f"Contrôle final sur l'image du dessus : je ne vois pas {the(cube)} dans le plateau visé.{others}")
     return {"ok": False, "cause": "le cube n'est pas dans le plateau visé après le dépôt", "cube": cube, "tray": tray}

@@ -1,50 +1,48 @@
 /**
- * Estimate of the agent's compute consumption.
- *
- * The default backends (OpenCV + heuristic planner) consume
- * no neural FLOP. Once the Oreus VLM and LLM are wired, every
- * perception and every plan costs compute: it is estimated here from
- * a 7B-parameter model (2 FLOP per parameter and per token,
- * image encoded as ~256 tokens). Orders of magnitude, shown as "estimated".
+ * The agent's real compute consumption: the tokens Oreus reports in `usage.total_tokens` for every call,
+ * forwarded by the server on the log entry of that step (`tokens`). Oreus exposes tokens only, no FLOP.
  */
-
-export const TFLOP_PAR_PERCEPTION = 7.4;
-export const TFLOP_PAR_PLANIFICATION = 12.0;
-export const TFLOP_PAR_VERIFICATION = 0.6;
 
 export interface ComputeSummary {
   perceptions: number;
   planifications: number;
   verifications: number;
-  totalTflop: number;
+  /** calls to the Oreus agent that returned a usage */
+  oreusCalls: number;
+  totalTokens: number;
 }
 
-/** Counts agent log events and derives TFLOPs from them. */
-export function summarizeCompute(events: { event: string }[]): ComputeSummary {
+/** Counts agent log events and sums the Oreus tokens they carry. */
+export function summarizeCompute(events: { event: string; tokens?: number }[]): ComputeSummary {
   let perceptions = 0;
   let planifications = 0;
   let verifications = 0;
+  let oreusCalls = 0;
+  let totalTokens = 0;
 
   for (const e of events) {
     if (e.event === "perception" || e.event === "observation") perceptions += 1;
     else if (e.event === "intent" || e.event === "plan") planifications += 1;
     else if (e.event === "verification") verifications += 1;
+    if (e.tokens) {
+      oreusCalls += 1;
+      totalTokens += e.tokens;
+    }
   }
 
-  return {
-    perceptions,
-    planifications,
-    verifications,
-    totalTflop:
-      perceptions * TFLOP_PAR_PERCEPTION +
-      planifications * TFLOP_PAR_PLANIFICATION +
-      verifications * TFLOP_PAR_VERIFICATION,
-  };
+  return { perceptions, planifications, verifications, oreusCalls, totalTokens };
 }
 
-/** Formats a TFLOP number: 12.4 → "12,4", 1240 → "1,24 k". */
-export function formatTflop(value: number): string {
-  if (value >= 1000) return `${(value / 1000).toFixed(2).replace(".", ",")} k`;
-  if (value >= 100) return value.toFixed(0);
-  return value.toFixed(1).replace(".", ",");
+/** Formats a token count with French digit grouping: 12345 → "12 345". */
+export function formatTokens(value: number): string {
+  return value.toLocaleString("fr-FR");
+}
+
+/** Hover recap of the Oreus tokens one request consumed: "Tokens Oreus : 4 088 (2 appels : 1 969 + 2 119)". */
+export function tokenRecap(events: { tokens?: number }[]): string {
+  const calls = events.flatMap((e) => (e.tokens ? [e.tokens] : []));
+  if (calls.length === 0) return "Tokens Oreus : 0 (aucun appel à l'agent Oreus)";
+  const total = formatTokens(calls.reduce((a, b) => a + b, 0));
+  if (calls.length === 1) return `Tokens Oreus : ${total} (1 appel)`;
+  return `Tokens Oreus : ${total} (${calls.length} appels : ${calls.map(formatTokens).join(" + ")})`;
 }

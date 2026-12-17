@@ -27,3 +27,6 @@ SCENARIOS = {
            "consigne": "Exécute le rangement. Si la consigne est ambiguë, demande une précision avant d'agir.",
            "attendu": {"rules": [{"cube": {}, "tray": {"color": "same"}}], "question_ok": True}},
 }
+
+# Scènes que la sandbox sait charger (POST /sandbox/scenario/{id}, openapi.json) : toutes, même celles sans attendu.
+LOADABLE = [f"S{i}" for i in range(1, 10)]

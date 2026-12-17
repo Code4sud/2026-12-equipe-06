@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
+import { tokenRecap } from "../lib/telemetry";
 import { EVENTS, type ChatMessage } from "../lib/types";
 import { dictationSupported, useDictation } from "../lib/useDictation";
 
@@ -109,7 +110,12 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [], di
                 <div className="msg__user">{m.text}</div>
               </div>
             ) : (
-              <AgentMessage key={m.id} message={m} />
+              <AgentMessage
+                key={m.id}
+                message={m}
+                // only the latest question can still be answered
+                onChoose={m === messages[messages.length - 1] && online ? onSend : undefined}
+              />
             ),
           )}
 
@@ -228,7 +234,7 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [], di
   );
 }
 
-function AgentMessage({ message }: { message: ChatMessage }) {
+function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const log = message.log ?? [];
   // the reasoning is the explanation itself: always shown, as it arrives;
@@ -239,7 +245,7 @@ function AgentMessage({ message }: { message: ChatMessage }) {
   const textClass = message.kind ? `msg__text msg__text--${message.kind}` : "msg__text";
 
   return (
-    <div className="msg">
+    <div className="msg" title={tokenRecap(log)}>
       <div className="msg__agent">
         <Logo size={24} />
         <div className="msg__body">
@@ -262,6 +268,16 @@ function AgentMessage({ message }: { message: ChatMessage }) {
             </div>
           ) : (
             <div className={textClass}>{message.text}</div>
+          )}
+
+          {onChoose && message.choices && message.choices.length > 0 && (
+            <div className="suggestions suggestions--choices" role="group" aria-label="Préciser l'objet">
+              {message.choices.map((c) => (
+                <button key={c} className="suggestion" onClick={() => onChoose(c)}>
+                  {c}
+                </button>
+              ))}
+            </div>
           )}
 
           {technical.length > 0 && (

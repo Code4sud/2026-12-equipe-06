@@ -40,7 +40,7 @@ from . import commands, transcription
 from .challenges import autonomie
 from .challenges.manipulation import Ambiguity
 from .config import Config
-from .scenarios import SCENARIOS
+from .scenarios import LOADABLE, SCENARIOS
 from .session import Session
 
 UI_DIST = Path(__file__).resolve().parent.parent / "ui" / "dist"
@@ -63,7 +63,10 @@ def to_entry(e: dict) -> dict:
     detail = e["msg"]
     if e["kind"] == "erreur":  # trace Python : seule la dernière ligne parle à l'opérateur
         detail = detail.strip().splitlines()[-1]
-    return {"ts": e["t"], "event": EVENT_OF.get(e["kind"], e["kind"]), "detail": detail}
+    entry = {"ts": e["t"], "event": EVENT_OF.get(e["kind"], e["kind"]), "detail": detail}
+    if e.get("tokens"):  # tokens Oreus réellement consommés par cette étape
+        entry["tokens"] = e["tokens"]
+    return entry
 
 
 def verdict(report: dict) -> str:
@@ -199,7 +202,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
                 else:
                     report = run_mission(run_cfg, on_event=on_event, session=session, **mission)
                 q.put({"type": "result", "ok": report["ok"], "question": report.get("question"),
-                       "verification": verdict(report), "steps": [], "log": [], "report": report})
+                       "choices": report.get("choices") or [], "verification": verdict(report), "steps": [], "log": [], "report": report})
             except Exception as e:  # run_mission rattrape déjà les erreurs de mission : ceci est un bug
                 q.put({"type": "result", "ok": False, "question": None, "verification": None, "steps": [],
                        "log": [], "error": f"{type(e).__name__}: {e}"})
@@ -223,9 +226,9 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
     @app.post("/run")
     def run(req: RunRequest):
         """Commande immédiate (caméras, règles, question) ou mission du bras (mise en file si le bras travaille)."""
-        if req.scenario and req.scenario not in SCENARIOS:
+        if req.scenario and req.scenario not in LOADABLE:
             raise HTTPException(404, "scénario inconnu")
-        cmd = None if req.scenario else commands.parse(req.instruction, sorted(SCENARIOS), current["sid"])
+        cmd = None if req.scenario else commands.parse(req.instruction, LOADABLE, current["sid"])
         if cmd is None and not req.scenario:
             try:  # retenir, oublier, rappeler des règles : tout de suite, sans attendre le bras
                 memo = autonomie.parse(req.instruction)

@@ -53,7 +53,12 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
 
 `python -m clawbot serve` sert l'interface construite dans `code/ui/dist` et la relie à l'agent :
 
-- l'adresse de la sandbox est préremplie depuis la configuration ;
+- **settings window** (gear button in the header, next to the documentation « ? » and the theme toggle), in three
+  sections: *Sandbox* (current address, edit and save, validated; reset to the server address), *Sélection des
+  objets* (Manual Selection / Bypass All) and *Agent IA* (Oreus endpoint and agent id, read with `GET /settings` and
+  saved with `PUT /settings` into the config file `IQ_CONFIG` / `config.json`, applied from the next instruction;
+  the API keys stay server-side, the window only shows whether they are set). The sandbox address is prefilled from
+  the configuration and remembered by the browser;
 - tout passe par le chat. **« Charge le scénario S3 »** (ou « passe au scénario 2 », « recharge la scène ») recharge
   ce scénario, ce qui remet sa scène à l'état initial, puis décrit la scène vue ;
 - une consigne est exécutée sur la scène présente (sans rechargement) ; les consignes officielles et ces commandes
@@ -66,7 +71,7 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
 - si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ; **le message suivant est lu comme la
   réponse** et complète la consigne en attente (« Laisse-le en place », « Mets-les sur le plateau jaune ») ;
-- **object selection mode** (switch under the input, kept for the whole conversation): *Sélection manuelle* (default)
+- **object selection mode** (settings window, kept for the whole conversation; the gear button shows a dot while Bypass All is on): *Sélection manuelle* (default)
   keeps the question above when several objects match; *Bypass All* lets the agent pick the object itself from the
   perceived scene: the user's description first, objects already in a tray excluded, the object designated earlier in
   the conversation, then the one closest to the gripper. With no eligible object or a tie (< 1 cm), it still asks.

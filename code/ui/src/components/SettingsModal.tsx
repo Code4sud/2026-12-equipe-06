@@ -25,6 +25,8 @@ interface SettingsModalProps {
   onSelectionModeChange: (mode: SelectionMode) => void;
   /** how the agent server reads instructions (GET /health): no provider detail ever reaches the browser */
   understanding: "oreus" | "rules" | null;
+  /** restarts the interactive tutorial from its introduction, whatever its cookie says; no setting is reset */
+  onReplayTutorial: () => void;
 }
 
 /** ClawBot settings: sandbox, layout, object selection, AI agent. Same dialog as the documentation, plainer surface. */
@@ -42,6 +44,7 @@ export function SettingsModal({
   selectionMode,
   onSelectionModeChange,
   understanding,
+  onReplayTutorial,
 }: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   // a new round at each opening: the sandbox field starts again from the address really in force
@@ -107,6 +110,13 @@ export function SettingsModal({
             </Section>
             <Section id="settings-agent" title="Agent IA">
               <AgentInfo understanding={understanding} />
+            </Section>
+            <Section id="settings-tutorial" title="Tutoriel de ClawBot">
+              <ReplayEntry
+                text="Apprenez à utiliser les fonctionnalités de ClawBot."
+                action="Recommencer le tutoriel"
+                onReplay={onReplayTutorial}
+              />
             </Section>
           </div>
         )}
@@ -366,6 +376,22 @@ function SelectionPicker({ value, onChange }: { value: SelectionMode; onChange: 
       <p id="settings-selection-help" className="settings__hint">
         {current.help}
       </p>
+    </div>
+  );
+}
+
+/* ---------- onboarding replays: one line of description, one action ---------- */
+
+function ReplayEntry({ text, action, onReplay }: { text: string; action: string; onReplay: () => void }) {
+  return (
+    <div className="settings__replay">
+      <p className="settings__hint">{text}</p>
+      <button type="button" className="btn" onClick={onReplay}>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M5 3.5v9l7.5-4.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+        </svg>
+        {action}
+      </button>
     </div>
   );
 }

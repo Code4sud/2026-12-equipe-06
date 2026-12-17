@@ -6,6 +6,8 @@ import { ChatPanel } from "./components/ChatPanel";
 import { InfoTip } from "./components/InfoTip";
 import { SettingsIcon, SettingsModal } from "./components/SettingsModal";
 import { StatsPanel } from "./components/StatsPanel";
+import { Tutorial } from "./components/tutorial/Tutorial";
+import { tourSteps } from "./components/tutorial/steps";
 import {
   activePreset,
   ALL_FEEDS,
@@ -26,6 +28,7 @@ import { isExecStatus, nextStatus, requestCancel, stoppableRuns, stopPending } f
 import { DEFAULT_SELECTION_MODE, runRequest, selectionText, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
 import { latestSnapshot, sceneStats } from "./lib/scene";
+import { markTutorialSeen, scheduleFirstVisit } from "./lib/tutorial";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 import { useCameraFrames } from "./lib/useCameraFrames";
 
@@ -103,6 +106,17 @@ export default function App() {
   // object selection mode, chosen in the settings window and kept for the whole conversation until the operator
   // changes it (a reload starts a new conversation, back to the default Manual Selection)
   const [selectionMode, setSelectionMode] = useState<SelectionMode>(DEFAULT_SELECTION_MODE);
+  // interactive tutorial: null when closed, otherwise the run number (a replay starts again from the introduction)
+  const [tutorialRun, setTutorialRun] = useState<number | null>(null);
+  const startTutorial = useCallback(() => setTutorialRun((n) => (n ?? 0) + 1), []);
+  const endTutorial = useCallback(() => {
+    // finished, skipped or closed: no longer offered automatically (the user's settings are left untouched)
+    markTutorialSeen();
+    setTutorialRun(null);
+  }, []);
+
+  // first visit: offered once, after the story presentation when it is on screen
+  useEffect(() => scheduleFirstVisit(startTutorial), [startTutorial]);
 
   // the agent server knows its sandbox address and the loadable scenarios
   useEffect(() => {
@@ -232,6 +246,7 @@ export default function App() {
   // wanted (display) crossed with available: no empty area, no placeholder
   const layout = visibleLayout(display, shownCameras.length > 0, statsAvailable);
   const showStats = display.stats && statsAvailable;
+  const tutorialSteps = useMemo(() => tourSteps({ cameras: shownCameras }), [shownCameras]);
   const statsPanel = layout === "cameras" && showStats;
   const availableRef = useRef({ cameras: false, stats: false });
   useLayoutEffect(() => {
@@ -415,6 +430,7 @@ export default function App() {
           <button
             type="button"
             className="iconbtn"
+            data-tour="settings"
             onClick={() => setSettingsOpen(true)}
             aria-label="Ouvrir les paramètres de ClawBot"
             aria-haspopup="dialog"
@@ -444,7 +460,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={`layout layout--${layout} ${statsPanel ? "layout--stats" : ""}`}>
+      <main className={`layout layout--${layout} ${statsPanel ? "layout--stats" : ""}`} data-tour="dashboard">
         <ChatPanel
           messages={messages}
           busy={busy}
@@ -469,6 +485,7 @@ export default function App() {
               <button
                 type="button"
                 className={`drawer-toggle ${display.stats ? "drawer-toggle--open" : ""}`}
+                data-tour="statistics-toggle"
                 onClick={() => applyDisplay({ stats: !display.stats }, "tab")}
                 aria-expanded={display.stats}
                 aria-controls="stats-panel"
@@ -489,13 +506,13 @@ export default function App() {
 
             <div className="side__body">
               {showStats && (
-                <div className="side__stats">
+                <div className="side__stats" data-tour="statistics">
                   <StatsPanel robot={robot} compute={compute} online={connected} scene={scene} />
                 </div>
               )}
 
               {layout === "cameras" && (
-                <div className="side__cams">
+                <div className="side__cams" data-tour="cameras">
                   {/* the count lets narrow screens size the strip to the cameras really shown */}
                   <div className="cams" style={{ "--cams": shownCameras.length } as CSSProperties}>
                     {shownCameras.map((id, i) => (
@@ -534,7 +551,12 @@ export default function App() {
         selectionMode={selectionMode}
         onSelectionModeChange={setSelectionMode}
         understanding={understanding}
+        onReplayTutorial={() => {
+          setSettingsOpen(false);
+          startTutorial();
+        }}
       />
+      {tutorialRun !== null && <Tutorial key={tutorialRun} steps={tutorialSteps} onEnd={endTutorial} />}
     </div>
   );
 }

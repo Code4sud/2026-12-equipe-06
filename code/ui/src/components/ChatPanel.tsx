@@ -140,9 +140,11 @@ export function ChatPanel({
     });
   }
 
+  const lastAgentId = messages.findLast((m) => m.role === "agent")?.id;
+
   return (
     <div className="chatcol">
-      <div className="chat__scroll" ref={scrollRef}>
+      <div className="chat__scroll" ref={scrollRef} data-tour="thread">
         <div className="chat__inner">
           {/* always the head of the thread: scrolling back up finds the banner and its examples */}
           <div className={`welcome ${messages.length ? "welcome--top" : ""}`}>
@@ -181,6 +183,8 @@ export function ChatPanel({
               <AgentMessage
                 key={m.id}
                 message={m}
+                // the tutorial points at ClawBot's latest answer to show the execution follow-up
+                latest={m.id === lastAgentId}
                 // only the latest question can still be answered
                 onChoose={m === messages[messages.length - 1] && online ? onSend : undefined}
                 onSelect={m === messages[messages.length - 1] && online ? (ids) => onSelect(m.id, ids) : undefined}
@@ -201,7 +205,7 @@ export function ChatPanel({
         </div>
       </div>
 
-      <div className="composer">
+      <div className="composer" data-tour="composer">
         <div className="composer__box">
           <div className="composer__inner">
             <textarea
@@ -330,10 +334,12 @@ export function ChatPanel({
 
 function AgentMessage({
   message,
+  latest,
   onChoose,
   onSelect,
 }: {
   message: ChatMessage;
+  latest?: boolean;
   onChoose?: (text: string) => void;
   onSelect?: (ids: string[]) => void;
 }) {
@@ -355,9 +361,9 @@ function AgentMessage({
     <div className="msg msg--agent">
       <div className="msg__agent">
         <Logo size={24} />
-        <div className="msg__body">
+        <div className="msg__body" data-tour={latest && !plan?.length ? "execution" : undefined}>
           {plan && plan.length > 0 && (
-            <ActionPlan steps={plan} live={Boolean(message.live)} activity={current?.detail} />
+            <ActionPlan steps={plan} live={Boolean(message.live)} activity={current?.detail} anchor={latest ? "execution" : undefined} />
           )}
 
           {reasoning.length > 0 && (

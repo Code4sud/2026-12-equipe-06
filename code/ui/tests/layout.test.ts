@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyStatsCommand, dashboardLayout, hasStatistics, statsVisible } from "../src/lib/layout.ts";
+import {
+  applyStatsCommand,
+  dashboardLayout,
+  DEFAULT_LAYOUT_PRESET,
+  hasStatistics,
+  isLayoutPreset,
+  LAYOUT_PRESETS,
+  presetAfterCommand,
+  presetAllowsStats,
+  presetLayout,
+  statsVisible,
+} from "../src/lib/layout.ts";
 import { summarizeCompute } from "../src/lib/telemetry.ts";
 import type { RobotState } from "../src/lib/types.ts";
 
@@ -37,4 +48,32 @@ test("agent display commands set the statistics preference, other results keep i
   assert.equal(applyStatsCommand(false, { stats: true }), true);
   assert.equal(applyStatsCommand(true, undefined), true);
   assert.equal(applyStatsCommand(false, {}), false);
+});
+
+test("layout presets: chat only by default, each preset shows only what it includes", () => {
+  assert.equal(DEFAULT_LAYOUT_PRESET, "chat");
+  assert.deepEqual(LAYOUT_PRESETS.map((p) => p.id), ["chat", "cameras", "full"]);
+  // chat only: never a side area, whatever is available
+  assert.equal(presetLayout("chat", true, true), "chat");
+  // chatbot + cameras: cameras when one delivers images, never the statistics, no empty camera area
+  assert.equal(presetLayout("cameras", true, true), "cameras");
+  assert.equal(presetLayout("cameras", false, true), "chat");
+  assert.equal(presetAllowsStats("cameras"), false);
+  // full: the availability rules of the dashboard
+  assert.equal(presetLayout("full", true, true), "cameras");
+  assert.equal(presetLayout("full", false, true), "statistics");
+  assert.equal(presetLayout("full", false, false), "chat");
+  assert.equal(presetAllowsStats("full"), true);
+  assert.equal(isLayoutPreset("full"), true);
+  assert.equal(isLayoutPreset("grid"), false);
+});
+
+test("agent show commands bring hidden elements on screen, hide commands keep the preset", () => {
+  assert.equal(presetAfterCommand("chat", { stats: true }), "full");
+  assert.equal(presetAfterCommand("cameras", { stats: true }), "full");
+  assert.equal(presetAfterCommand("chat", { cameras: ["gripper"], show: true }), "cameras");
+  assert.equal(presetAfterCommand("full", { cameras: ["gripper"], show: true }), "full");
+  assert.equal(presetAfterCommand("full", { stats: false }), "full");
+  assert.equal(presetAfterCommand("chat", { cameras: ["all"], show: false }), "chat");
+  assert.equal(presetAfterCommand("cameras", undefined), "cameras");
 });

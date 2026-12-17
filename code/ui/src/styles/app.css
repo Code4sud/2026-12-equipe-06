@@ -242,6 +242,54 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .msg__text--ok { color: var(--ok); }
 .msg__text--bad { color: var(--bad); }
 .msg__text--ask { color: var(--warn); }
+/* stopped on request: neutral text with a "stopped" badge, distinct from a failure (red) */
+.msg__text--stopped { color: var(--text); }
+
+/* execution status badge: queued, being stopped, stopped */
+.exec {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  align-self: flex-start;
+  margin-right: var(--sp-2);
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2);
+  vertical-align: 1px;
+}
+.exec--cancelling { color: var(--warn); border-color: var(--warn); }
+.exec--cancelled { color: var(--warn); border-color: var(--warn); background: transparent; }
+.exec--cancelled::before { content: ""; width: 7px; height: 7px; border-radius: 1.5px; background: currentColor; }
+
+/* answer details (date, tokens, cost, energy): a quiet line under each ClawBot answer, revealed on hover or
+   keyboard focus; its space is always reserved, so revealing it never moves or covers the conversation */
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+.msg--agent:hover .meta,
+.msg--agent:focus-within .meta { opacity: 1; }
+.meta__item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.meta__icon { flex: 0 0 auto; color: var(--faint); }
+.meta__sub { color: var(--faint); opacity: 0.85; }
+.msg--agent:hover .meta__item { color: var(--muted); }
+/* touch screens have no hover: the line stays visible, just as quiet */
+@media (hover: none) {
+  .meta { opacity: 1; }
+  .meta__item { white-space: normal; }
+}
 
 .msg__note {
   font-size: var(--fs-caption);
@@ -490,7 +538,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   .choices__grid { grid-template-columns: 1fr; }
   .choices__confirm { width: 100%; }
 }
-
 /* ---------- reasoning ---------- */
 
 .reasoning { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -574,6 +621,25 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   cursor: pointer;
 }
 .send:disabled { background: var(--surface-3); color: var(--faint); cursor: default; }
+
+/* stop: same shape as send, outlined so it never reads as "send"; shown only while a command runs */
+.stop {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--text);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.stop:hover:not(:disabled) { background: var(--surface-2); }
+.stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.stop:disabled { border-color: var(--border-strong); color: var(--faint); cursor: default; }
+.stop--pending { animation: pulse 1.6s ease-in-out infinite; }
 
 /* dictation: a quiet icon next to send, red while recording */
 .mic {
@@ -830,10 +896,11 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: translateY(4px) scale(0.99); } }
 @media (prefers-reduced-motion: reduce) {
-  .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
+  .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording, .stop--pending { animation: none; }
   .plan__bar span, .plan__step, .plan__mark, .plan__sub, .choice, .choice__dot, .choice__dot svg { transition: none; }
+  .plan__mark--running { animation: none; }
   .layout { transition: none; }
-  .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }
+  .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion, .meta { transition: none; }
 }
 
 .modal__head {

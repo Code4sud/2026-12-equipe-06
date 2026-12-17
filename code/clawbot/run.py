@@ -10,6 +10,7 @@ import cv2
 
 from .api import APIError, RobotAPI
 from .calibration import Calibration
+from .cancel import Cancelled, CancelToken
 from . import challenges
 from .challenges import autonomie, manipulation, tri
 from .challenges.manipulation import (MANUAL, SELECTION_MODES, Ambiguity, canon, choice_card, choice_goal, describe,
@@ -22,8 +23,11 @@ from .session import Session
 
 
 class Context:
-    def __init__(self, cfg: Config, run_dir: Path, on_event=None, session: Session | None = None):
+    def __init__(self, cfg: Config, run_dir: Path, on_event=None, session: Session | None = None,
+                 cancel: CancelToken | None = None):
         self.cfg = cfg
+        # arrêt demandé par l'opérateur (serveur) : vérifié par chaque requête, chaque attente et chaque étape
+        self.cancel = cancel or CancelToken()
         self.on_event = on_event  # diffusion en direct du journal (interface)
         self.session = session or Session()  # règles annoncées, question en attente
         self.selection_mode = MANUAL  # object selection: "manual" asks which one, "bypass" lets the agent decide
@@ -35,17 +39,28 @@ class Context:
         self.n_obs = 0
         self.oreus = None
         if cfg.oreus_api_key:  # même client HTTP que la sandbox : appels journalisés dans api.jsonl, retries sur 5xx
-            self.oreus = RobotAPI(cfg.oreus_url, log_path=run_dir / "api.jsonl", timeout=60.0, retries=1, net_patience=0)
+            self.oreus = RobotAPI(cfg.oreus_url, log_path=run_dir / "api.jsonl", timeout=60.0, retries=1, net_patience=0,
+                                  cancel=self.cancel)
             self.oreus.http.headers["Authorization"] = f"Bearer {cfg.oreus_api_key}"
         self._connect()
+        self.cancel.on_cancel(self.halt_arm)
 
     def _connect(self) -> None:
         """Le bras et ses caméras (remplacés par une scène simulée dans dryrun.py)."""
-        self.api = RobotAPI(self.cfg.api_url, log_path=self.dir / "api.jsonl")
+        self.api = RobotAPI(self.cfg.api_url, log_path=self.dir / "api.jsonl", cancel=self.cancel)
         self.robot = Robot(self.api, log=lambda m: self.log("robot", m))
         self.calib = Calibration.load(self.cfg.calibration_file)
         if self.calib is None:
             raise RuntimeError(f"pas de calibration ({self.cfg.calibration_file}) : lancer d'abord `python -m clawbot calibrate`")
+
+    def halt_arm(self) -> dict:
+        """Appelée une fois, depuis le fil qui demande l'arrêt. Si un mouvement a été commandé pendant cette mission, le
+        bras peut être en marche : on envoie l'arrêt prévu par la sandbox (POST /move/stop), rien d'autre. Annuler une
+        requête HTTP n'arrête pas un bras : seul cet ordre le fait, et sa réponse ne prouve pas l'immobilité."""
+        api = getattr(self, "api", None)
+        if api is None or not getattr(api, "motion_sent", False):
+            return {"stop_sent": False, "detail": "aucun mouvement du bras n'avait été commandé"}
+        return api.emergency_stop()
 
     def understand(self, consigne: str, selection: list[str] | None = None) -> dict:
         """Consigne -> objectif : agent Oreus si configuré (réponse validée), sinon analyse par règles.
@@ -136,12 +151,13 @@ class Context:
         self.log("raisonnement", msg)
 
     # plan d'action montré à l'opérateur : une liste d'étapes cochées au fil de la mission
-    # interrupted : étape en cours quand la mission s'est arrêtée sans échouer (question posée à l'opérateur) ;
-    # cancelled : étape jamais lancée parce que la mission s'est arrêtée avant (question ou échec)
+    # interrupted : étape en cours quand la mission s'est arrêtée sans échouer (question posée à l'opérateur, arrêt
+    # demandé) ; cancelled : étape jamais lancée parce que la mission s'est arrêtée avant (question, échec ou arrêt)
     STEP_STATES = ("todo", "doing", "done", "failed", "skipped", "interrupted", "cancelled")
 
     def plan_steps(self, *labels: str) -> None:
         """Ajoute des étapes à faire à la fin du plan d'action."""
+        self.cancel.check()
         self.steps += [{"label": label, "state": "todo"} for label in labels]
         self.publish_steps()
 
@@ -149,6 +165,7 @@ class Context:
         """Passe la première étape encore ouverte de ce libellé à `state` ; l'étape en cours, si c'en est une autre,
         est cochée. Une étape absente (reprise après un échec) est insérée après la dernière étape entamée."""
         assert state in self.STEP_STATES, state
+        self.cancel.check()  # après l'arrêt, aucune étape ne démarre ni ne change d'état
         target = next((s for s in self.steps if s["label"] == label and s["state"] in ("todo", "doing")), None)
         if target is None:
             at = max((i + 1 for i, s in enumerate(self.steps) if s["state"] != "todo"), default=0)
@@ -204,7 +221,7 @@ class Context:
                            round(o["xyz"][2], 2)) for o in sc["cubes"] + sc["trays"])
         prev = self.observe(f"{label} (attente de stabilité)")
         for _ in range(tries):
-            time.sleep(1.0)
+            self.cancel.sleep(1.0)
             cur = self.observe(label)
             if key(cur) == key(prev):
                 return cur
@@ -282,7 +299,8 @@ def run_scenario(cfg: Config, sid: str, seed: int | None = None, consigne: str |
 
 def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed: int | None = None,
                 on_event=None, session: Session | None = None, ctx: Context | None = None,
-                selection_mode: str = MANUAL, selection: list[str] | None = None) -> dict:
+                selection_mode: str = MANUAL, selection: list[str] | None = None,
+                cancel: CancelToken | None = None) -> dict:
     """Une mission : charge le scénario sid s'il est donné, sinon agit sur la scène présente.
 
     Comprendre -> percevoir -> planifier/agir -> vérifier. Sans consigne, se contente de charger et d'observer la scène
@@ -291,18 +309,21 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     ctx : contexte déjà construit (simulation, dryrun.py) ; par défaut, le bras de la sandbox.
     selection_mode : "manual" (ask which object when several match) or "bypass" (the agent picks it from the scene).
     selection : identifiants réels des objets choisis sur les cartes d'une question (réponse à cette question).
+    cancel : jeton d'arrêt du serveur. Une fois l'arrêt demandé, plus aucune requête, attente ni étape : la mission rend
+    un rapport « cancelled », l'étape en cours est « interrupted », les suivantes « cancelled » (non exécutées).
     """
     if selection_mode not in SELECTION_MODES:
         raise ValueError(f"unknown selection mode: {selection_mode!r}")
     sc = SCENARIOS.get(sid)
     run_dir = ctx.dir if ctx else Path(cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-{sid or 'scene'}-seed{seed}"
-    ctx = ctx or Context(cfg, run_dir, on_event, session)
+    ctx = ctx or Context(cfg, run_dir, on_event, session, cancel)
     ctx.selection_mode = selection_mode
     report = {"scenario": sid, "seed": seed, "consigne": consigne, "dossier": str(run_dir),
               "selection_mode": selection_mode}
     t0 = time.time()
     goal = None
     try:
+        ctx.cancel.check()  # arrêtée avant même de commencer
         if sid:
             ctx.prepare(sid, seed)
         if consigne is not None:
@@ -340,6 +361,12 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
                     report["ok"] = result["ok"]
                 if not report["ok"]:
                     report["cause"] = result.get("cause") or "la scène finale ne correspond pas au point évalué"
+    except Cancelled:
+        # rien ne bouge plus : ni repli du bras, ni ouverture de pince, ni nouvelle perception
+        report.update(ok=False, cancelled=True, cause="commande arrêtée à la demande de l'opérateur",
+                      arret_bras=[h for h in ctx.cancel.halt if isinstance(h, dict)])
+        report.pop("verification", None)
+        ctx.log("annulation", "commande arrêtée à la demande de l'opérateur : aucune étape suivante ne sera lancée")
     except Ambiguity as e:
         choices, partial, cards, kind = [], {}, [], None
         key = {"cube": "cube", "plateau": "tray"}.get(getattr(e, "what", None))
@@ -373,14 +400,19 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     except Exception as e:
         report.update(ok=False, cause=f"{type(e).__name__}: {str(e)[:200]}")
         ctx.log("erreur", traceback.format_exc())
-    if ctx.steps:  # fin de mission : chaque étape encore ouverte reçoit son état final, montré tel quel à l'opérateur
+    if ctx.steps and report.get("cancelled"):  # arrêt : l'étape en cours est interrompue, les suivantes non exécutées
+        close_steps(ctx.steps, report)
+        ctx.publish_steps()
+        report["steps"] = [dict(s) for s in ctx.steps]
+    elif ctx.steps:  # fin de mission : chaque étape encore ouverte reçoit son état final, montré tel quel à l'opérateur
         close_steps(ctx.steps, report)
         ctx.publish_steps()
     report["duree_s"] = round(time.time() - t0, 1)
     report["etat_robot_lisible"] = ctx.robot.state_ok
     (run_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     (run_dir / "report.md").write_text(to_markdown(report), encoding="utf-8")
-    ctx.log("bilan", f"{sid or 'mission'} : {'RÉUSSI' if report['ok'] else 'ÉCHOUÉ'}"
+    ctx.log("bilan", f"{sid or 'mission'} : "
+            + ("ARRÊTÉE" if report.get("cancelled") else "RÉUSSI" if report["ok"] else "ÉCHOUÉ")
             + (f" ({report.get('cause')})" if not report["ok"] else ""))
     return report
 
@@ -391,9 +423,11 @@ def close_steps(steps: list[dict], report: dict) -> None:
     - réussite : l'étape en cours est faite ; ce qui restait à faire s'est révélé inutile (skipped) ;
     - question posée : l'étape en cours est interrompue en attendant la réponse, les suivantes ne sont pas lancées
       (cancelled) : elles reprendront avec la réponse, dans un nouveau plan ;
+    - arrêt demandé par l'opérateur : l'étape en cours est interrompue, les suivantes ne sont pas exécutées ;
     - échec : l'étape en cours a échoué (avec la cause, si aucune n'est déjà notée), les suivantes ne sont pas lancées.
     """
     asked = bool(report.get("question"))
+    stopped = bool(report.get("cancelled"))
     cause = report.get("cause") or ""
     for s in steps:
         if s["state"] == "doing":
@@ -401,6 +435,8 @@ def close_steps(steps: list[dict], report: dict) -> None:
                 s["state"] = "done"
             elif asked:
                 s.update(state="interrupted", detail="En attente de votre réponse")
+            elif stopped:
+                s["state"] = "interrupted"
             else:
                 s["state"] = "failed"
                 if cause and not s.get("detail"):
@@ -410,7 +446,7 @@ def close_steps(steps: list[dict], report: dict) -> None:
     failed = [s for s in steps if s["state"] == "failed"]
     if failed and cause and not failed[-1].get("detail") and not report["ok"] and not asked:
         failed[-1]["detail"] = cause[0].upper() + cause[1:]
-    if not report["ok"] and not asked and cause and not failed:
+    if not report["ok"] and not asked and not stopped and cause and not failed:
         # échec constaté après coup (contrôle final) : la cause va sur la dernière étape faite
         last = next((s for s in reversed(steps) if s["state"] == "done"), None)
         if last is not None and last["label"].startswith("Vérifier"):
@@ -468,7 +504,8 @@ def selected_goal(pending: dict, selection: list[str]) -> dict:
 
 def to_markdown(r: dict) -> str:
     v = r.get("verification", {})
-    lines = [f"# {r['scenario'] or 'Mission'} (seed {r['seed']}) : {'RÉUSSI' if r['ok'] else 'ÉCHOUÉ'}", "",
+    status = "ARRÊTÉE" if r.get("cancelled") else "RÉUSSI" if r["ok"] else "ÉCHOUÉ"
+    lines = [f"# {r['scenario'] or 'Mission'} (seed {r['seed']}) : {status}", "",
              f"- Consigne : {r['consigne']}", f"- Durée : {r['duree_s']} s"]
     if "cubes_attendus" in v:  # tri multi-objets
         lines += [f"- Cubes à ranger : {v['cubes_attendus']}, déplacés par l'agent : {r.get('agent', {}).get('moved', 'n/a')}",

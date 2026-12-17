@@ -22,6 +22,7 @@ import {
   type DisplayCommand,
   type DisplayState,
 } from "./lib/layout";
+import { isExecStatus, nextStatus, requestCancel, stoppableRuns, stopPending } from "./lib/execution";
 import { DEFAULT_SELECTION_MODE, runRequest, selectionText, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
@@ -83,6 +84,11 @@ export default function App() {
   // how the agent server reads instructions (Oreus agent or keywords): no provider detail reaches the browser
   const [understanding, setUnderstanding] = useState<"oreus" | "rules" | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // read by the stop button: the executions to stop are the ones on screen when it is clicked
+  const messagesRef = useRef(messages);
+  useLayoutEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
   // missions sent and not finished yet: the operator may keep sending, the server queues the arm's work
   const [active, setActive] = useState(0);
   const busy = active > 0;
@@ -278,17 +284,31 @@ export default function App() {
         for (const line of lines) {
           if (!line.trim()) continue;
           const item = JSON.parse(line) as StreamLine;
-          if (item.type === "log") patch((m) => ({ ...m, log: [...(m.log ?? []), item.entry] }));
-          else result = item;
+          if (item.type === "status") {
+            // first line of an arm mission: its id (for the stop button) and its status
+            patch((m) => ({ ...m, runId: item.run_id, status: nextStatus(m.status, item.status) }));
+          } else if (item.type === "log") {
+            // a stopped command never grows again, even if a late line arrives
+            patch((m) => (m.status === "cancelled" ? m : { ...m, log: [...(m.log ?? []), item.entry] }));
+          } else result = item;
         }
       }
       if (!result) throw new Error("flux interrompu avant la fin de la mission");
       const final = result;
+      const finalStatus = isExecStatus(final.status) ? final.status : undefined;
+      if (finalStatus === "cancelled") {
+        // stopped on request: neither a success nor a failure, the plan keeps what was done and what was not
+        patch((m) => ({ ...m, live: false, at: Date.now(), choices: undefined, status: "cancelled", kind: "stopped",
+          text: final.verification ?? "Commande arrêtée à votre demande." }));
+        return;
+      }
       // display command: applied to the dashboard first, then confirmed from the state it really produced
       const shown = final.ui && !final.question ? applyDisplay(final.ui, "agent") : null;
       patch((m) => ({
         ...m,
         live: false,
+        status: finalStatus ? nextStatus(m.status, finalStatus) : m.status,
+        at: Date.now(),
         choices: final.question ? final.choices : undefined,
         options: final.question ? final.options : undefined,
         selection: final.question ? final.selection : undefined,
@@ -301,11 +321,40 @@ export default function App() {
           (final.ok ? "Mission terminée." : "Mission interrompue."),
       }));
     } catch (err) {
-      patch((m) => ({ ...m, live: false, kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
+      patch((m) => ({ ...m, live: false, at: Date.now(), kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
     } finally {
       setActive((n) => n - 1);
     }
   }, [applyDisplay]);
+
+  /**
+   * Stop button: stops every command started from this window that is still queued or running, each by its own
+   * run_id (other operators' commands are never touched). « Annulation en cours » shows at once; « Arrêtée » only
+   * once the server confirms that the execution really ended (stream result or stop answer).
+   */
+  const stop = useCallback(async () => {
+    const ids = stoppableRuns(messagesRef.current);
+    if (!ids.length) return;
+    const byRun = (id: string, fn: (m: ChatMessage) => ChatMessage) =>
+      setMessages((prev) => prev.map((m) => (m.runId === id ? fn(m) : m)));
+    for (const id of ids) byRun(id, (m) => ({ ...m, status: nextStatus(m.status, "cancelling"), stopError: undefined }));
+    await Promise.all(
+      ids.map(async (id) => {
+        try {
+          const answer = await requestCancel(id);
+          // "cancelling" until the mission has really stopped; a command that ended just before keeps its result
+          if (answer.status !== "cancelled") byRun(id, (m) => ({ ...m, status: nextStatus(m.status, answer.status) }));
+        } catch (err) {
+          // the stop did not reach the server: say so, the command may still be running
+          byRun(id, (m) => (m.status === "cancelling"
+            ? { ...m, status: "running", stopError: `La demande d'arrêt n'a pas abouti (${(err as Error).message}).` }
+            : m));
+        }
+      }),
+    );
+  }, []);
+  const stoppable = stoppableRuns(messages).length > 0;
+  const stopping = stopPending(messages);
 
   const send = useCallback(
     (text: string, selection?: string[]) => {
@@ -396,6 +445,9 @@ export default function App() {
           online={connected}
           onSend={send}
           onSelect={select}
+          stoppable={stoppable}
+          stopping={stopping}
+          onStop={stop}
           suggestions={suggestions}
           dictation={dictation}
         />

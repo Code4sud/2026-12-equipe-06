@@ -105,6 +105,16 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   une autre attend son tour dans une file (« Le bras est occupé : mission en file d'attente, 1 mission(s) avant
   celle-ci »), dans l'ordre d'envoi ; une commande qui ne touche pas au bras (caméras, règles, question) s'exécute
   tout de suite ;
+- **arrêter une commande en cours** : pendant qu'une commande du bras est en file ou s'exécute, un bouton ■ apparaît à
+  côté du bouton d'envoi (on peut toujours mettre un nouvel ordre en file). Il arrête toutes les commandes lancées
+  depuis cette fenêtre, chacune par son identifiant, jamais celles d'un autre opérateur. L'arrêt est réel, côté
+  serveur : plus aucune requête vers la sandbox ou Oreus ne part, une réponse arrivée après l'arrêt n'est pas
+  exploitée, toute attente s'interrompt et aucune étape suivante ne démarre. Si un mouvement du bras a été commandé,
+  l'ordre d'arrêt de la sandbox (`POST /move/stop`) est envoyé aussitôt, et rien d'autre (ni repli, ni ouverture de
+  pince, ni retour en arrière) : la réponse dit si la sandbox l'a accepté, sans prétendre que le bras est immobile.
+  L'interface montre « Annulation en cours… » puis « Arrêtée » une fois l'arrêt confirmé (jamais « réussi », et pas
+  en rouge comme un échec) ; le plan d'action garde les étapes faites et marque l'étape interrompue et les étapes non
+  exécutées. Une commande en file est retirée sans jamais démarrer ; une commande déjà finie n'est pas touchée ;
 - **règles annoncées** : « Les grands cubes vont sur le plateau rouge », « Oublie les règles », « Quelles sont les
   règles ? » sont retenues ou rappelées tout de suite, sans bouger le bras ; « Range la zone de travail » les applique ;
 - **dictation** (hidden from the interface for now, `DICTATION_UI_ENABLED` in `ui/src/lib/useDictation.ts`; the code and `POST /transcribe` are kept): the microphone button in the input field records the instruction spoken aloud; a second click
@@ -118,7 +128,14 @@ pour une commande d'affichage) ; `GET /robot-state`, `GET /camera/{top|gripper}`
 sandbox (pas d'en-têtes CORS). **Les relais sont partagés** : chaque ressource est lue au plus une fois par seconde
 par le serveur et la même copie est servie à tous les clients connectés, quel que soit leur nombre. Les missions du
 bras passent une par une par une file (ligne `{"event": "queue"}` dans le flux tant qu'elles attendent) ; `GET /health`
-donne `busy` et `queue`. La mémoire de conversation (règles, question en attente) est commune à tous les clients : un
+donne `busy` et `queue`. Chaque mission reçoit un identifiant unique : première ligne du flux
+`{"type": "status", "run_id", "status": "pending"|"running"|"cancelling"}`, et la ligne `result` porte `run_id` et
+`status` (`completed`, `failed` ou `cancelled`). `POST /runs/{run_id}/cancel` arrête cette exécution et elle seule
+(idempotent ; rend `status`, `already` si elle était déjà finie, `arm` = arrêt du bras envoyé ou non). Le mécanisme
+(`clawbot/cancel.py`) : un jeton vérifié avant et après chaque requête (`RobotAPI._call`), dans chaque attente et au
+début de chaque étape (`Context.step`) ; `Cancelled` dérive de `BaseException` pour ne jamais être avalé par un
+`except Exception` de l'agent. Tests hors ligne : `python -m pytest tests/test_cancellation.py -q` (simulation et HTTP
+simulé, jamais le bras) et `node ui/qa/stop-qa.mjs` contre `serve --dry-run`. La mémoire de conversation (règles, question en attente) est commune à tous les clients : un
 seul bras, une seule scène.
 `serve --dry-run` joue les missions sur une scène simulée (vue de dessus dessinée, pas de caméra de pince ni de
 profondeur) : pour essayer l'interface, la file et le dialogue sans occuper le bras.

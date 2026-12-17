@@ -10,6 +10,8 @@ from pathlib import Path
 
 import requests
 
+from .cancel import CancelToken
+
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
 
 
@@ -19,13 +21,20 @@ class APIError(RuntimeError):
 
 class RobotAPI:
     def __init__(self, base_url: str, log_path: Path | None = None, timeout: float = 30.0, retries: int = 2,
-                 net_patience: float = 180.0):
+                 net_patience: float = 180.0, cancel: CancelToken | None = None):
         self.base = base_url.rstrip("/")
+        # arrêt demandé par l'opérateur : vérifié avant et après chaque requête et pendant chaque attente
+        self.cancel = cancel or CancelToken()
+        self.motion_sent = False  # un mouvement du bras ou de la pince a été commandé : l'arrêt doit envoyer /move/stop
         self.net_patience = net_patience  # coupures réseau de la sandbox : jusqu'à ~100 s observées
         self.timeout = timeout
         self.retries = retries
         self.log_path = log_path
         self.http = requests.Session()
+
+    def sleep(self, seconds: float) -> None:
+        """Attente interrompue (Cancelled) dès que l'opérateur demande l'arrêt."""
+        self.cancel.sleep(seconds)
 
     # --- bas niveau : journal + retries sur erreurs réseau et 5xx
     def _log(self, entry: dict) -> None:
@@ -42,6 +51,7 @@ class RobotAPI:
         attempt = -1
         while attempt + 1 < n_tries:
             attempt += 1
+            self.cancel.check()  # aucune requête ne part après l'arrêt
             t0 = time.perf_counter()
             entry = {"t": time.time(), "method": method, "path": path, "body": body, "attempt": attempt}
             try:
@@ -52,9 +62,10 @@ class RobotAPI:
                 else:
                     entry["response"] = r.text[:2000]
                 self._log(entry)
+                self.cancel.check()  # réponse arrivée après l'arrêt : jamais exploitée
                 if r.status_code >= 500:
                     last = APIError(f"{method} {path} -> {r.status_code}: {r.text[:200]}")
-                    time.sleep(1 + attempt)
+                    self.sleep(1 + attempt)
                     continue
                 if not r.ok:  # 4xx (dont 422 validation) : pas de retry, c'est notre requête qui est fausse
                     raise APIError(f"{method} {path} -> {r.status_code}: {r.text[:300]}")
@@ -62,14 +73,15 @@ class RobotAPI:
             except requests.RequestException as e:
                 entry.update(error=repr(e), ms=round((time.perf_counter() - t0) * 1000))
                 self._log(entry)
+                self.cancel.check()
                 last = APIError(f"{method} {path} : {e!r}")
                 # commandes absolues (articulations, angle de pince) : les renvoyer est sans danger
                 net_since = net_since or time.monotonic()
                 if time.monotonic() - net_since < patience:
                     attempt -= 1  # une coupure réseau ne consomme pas d'essai tant qu'on reste dans la patience
-                    time.sleep(10)
+                    self.sleep(10)
                     continue
-                time.sleep(1 + attempt)
+                self.sleep(1 + attempt)
         raise last
 
     # --- endpoints de la spec
@@ -77,14 +89,17 @@ class RobotAPI:
         return self._call("GET", "/state/robot", timeout=10, retries=0, patience=0)["so101f"]
 
     def move_pose(self, x: float, y: float, z: float) -> dict:
+        self.motion_sent = True
         return self._call("POST", "/move/pose/manipulator", {"x": x, "y": y, "z": z})
 
     def move_joints(self, **joints: float) -> dict:
         # la spec met des valeurs par défaut aux articulations omises : on exige les 5
+        self.motion_sent = True
         return self._call("POST", "/move/joints/manipulator", {j: float(joints[j]) for j in JOINTS})
 
     def gripper(self, angle_deg: float) -> dict:
         # pas de retry : la sandbox répond 500 même quand la commande est exécutée (voir Robot.gripper)
+        self.motion_sent = True
         return self._call("POST", "/move/gripper", {"gripper": angle_deg}, retries=0)
 
     def forward(self, **joints: float) -> dict:
@@ -94,6 +109,24 @@ class RobotAPI:
 
     def stop(self) -> dict:
         return self._call("POST", "/move/stop", timeout=10)
+
+    def emergency_stop(self, timeout: float = 5.0) -> dict:
+        """Arrêt du bras demandé par l'opérateur : POST /move/stop, le mécanisme d'arrêt de la sandbox, envoyé depuis le
+        fil qui annule (le fil de la mission est peut-être bloqué dans sa requête de mouvement). Connexion à part, sans
+        retry ni jeton d'annulation. Aucun autre geste : ni retour en arrière, ni ouverture de pince, ni repli.
+
+        Une réponse 2xx dit seulement que la sandbox a reçu l'ordre d'arrêt, pas que le bras est immobile."""
+        t0 = time.perf_counter()
+        entry = {"t": time.time(), "method": "POST", "path": "/move/stop", "body": None, "reason": "annulation"}
+        try:
+            r = requests.post(self.base + "/move/stop", timeout=timeout)
+            entry.update(status=r.status_code, ms=round((time.perf_counter() - t0) * 1000), response=r.text[:2000])
+            self._log(entry)
+            return {"stop_sent": True, "stop_ok": r.ok, "status": r.status_code}
+        except requests.RequestException as e:
+            entry.update(error=repr(e), ms=round((time.perf_counter() - t0) * 1000))
+            self._log(entry)
+            return {"stop_sent": True, "stop_ok": False, "error": repr(e)[:200]}
 
     def top_rgb(self) -> bytes:
         return self._call("GET", "/image/top/rgb", binary=True)
@@ -114,11 +147,11 @@ class RobotAPI:
         /state/robot reste en 500 tant que le bras est dans sa pose d'accueil : on attend donc la caméra."""
         t0 = time.time()
         r = self.load_scenario(scenario_id, seed)
-        time.sleep(5)
+        self.sleep(5)
         while time.time() - t0 < wait_s:
             try:
                 self.top_rgb()
                 return r, time.time() - t0
             except APIError:
-                time.sleep(5)
+                self.sleep(5)
         raise APIError(f"la sandbox ne répond plus {wait_s:.0f} s après le chargement de {scenario_id}")

@@ -1,4 +1,5 @@
 /** Types shared between the agent server, the sandbox and the UI. */
+import type { ExecStatus } from "./execution.ts";
 
 export interface LogEntry {
   ts: number;
@@ -23,6 +24,7 @@ export type StepState = "todo" | "doing" | "done" | "failed" | "skipped" | "inte
 
 export interface PlanStep {
   label: string;
+  /** interrupted: the step running when the operator stopped the command; cancelled: never run because of the stop */
   state: StepState;
   /** short explanation shown under the step (cause of a failure, « En attente de votre réponse ») */
   detail?: string;
@@ -51,6 +53,10 @@ export interface SelectionKind {
 }
 
 export interface RunResult {
+  /** unique id of this execution (missions of the arm only; immediate answers have none) */
+  run_id?: string;
+  /** final status of the execution: completed, failed, or cancelled when the operator stopped it */
+  status?: ExecStatus;
   ok: boolean;
   question: string | null;
   /** clickable answers to the question: one per candidate object */
@@ -96,7 +102,8 @@ export interface RobotState {
 export interface ChatMessage {
   id: number;
   role: "user" | "agent";
-  kind?: "ok" | "bad" | "ask" | "info";
+  /** stopped: the operator stopped the command (not a failure) */
+  kind?: "ok" | "bad" | "ask" | "info" | "stopped";
   text: string;
   /** reasoning log attached to this message */
   log?: LogEntry[];
@@ -109,10 +116,20 @@ export interface ChatMessage {
   selected?: string[];
   /** mission still running: the log grows as the agent acts */
   live?: boolean;
+  /** execution behind this answer (POST /runs/{runId}/cancel stops it) and its status */
+  runId?: string;
+  status?: ExecStatus;
+  /** the stop request could not reach the server: the command may still be running */
+  stopError?: string;
+  /** agent message: when its final answer reached the browser (ms since epoch), shown on hover */
+  at?: number;
 }
 
 /** One line of the NDJSON stream sent by POST /run. */
-export type StreamLine = ({ type: "log"; entry: LogEntry }) | ({ type: "result" } & RunResult);
+export type StreamLine =
+  | { type: "status"; run_id: string; status: ExecStatus }
+  | { type: "log"; entry: LogEntry }
+  | ({ type: "result" } & RunResult);
 
 /** Sandbox scenario the agent server can load (GET /health). */
 export interface Scenario {
@@ -134,4 +151,5 @@ export const EVENTS: Record<string, string> = {
   question: "Question",
   queue: "File d'attente",
   steps: "Plan d'action",
+  cancel: "Arrêt",
 };

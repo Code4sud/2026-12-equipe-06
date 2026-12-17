@@ -15,13 +15,17 @@
   GET  /robot-state     -> relais de GET /state/robot (la sandbox n'envoie pas d'en-têtes CORS)
   GET  /depth-preview   -> carte de profondeur rendue lisible (PNG 8 bits)
   GET  /camera/{top|gripper} -> relais des caméras : le navigateur n'a pas à voir la sandbox (tailnet privé)
+  POST /runs/{run_id}/cancel -> {"run_id", "status", "arm"?}: arrête l'exécution run_id (et elle seule). Idempotent ;
+                        une exécution déjà terminée n'est pas touchée et le dit (status "completed" ou "failed")
   POST /transcribe      audio/wav body (PCM) -> {"text"}: chat dictation with Qwen3-ASR-1.7B on Oreus
                         (clawbot/transcription.py); the Oreus key never leaves the server
 Les relais lisent chaque ressource au plus une fois par seconde, quel que soit le nombre de clients (Relay).
   GET  /                -> l'interface construite par Vite (code/ui/dist)
 
-Flux NDJSON : une ligne {"type": "log", "entry": {ts, event, detail}} par étape du journal, dès qu'elle a lieu
-(dont le raisonnement de l'agent et, event "steps", le plan d'action coché : entry.steps = [{label, state}]), puis une ligne {"type": "result", ...} au format RunResult de l'interface.
+Flux NDJSON : d'abord {"type": "status", "run_id", "status": "pending"|"running"} (puis "cancelling" quand l'arrêt est
+demandé), une ligne {"type": "log", "entry": {ts, event, detail}} par étape du journal, dès qu'elle a lieu
+(dont le raisonnement de l'agent et, event "steps", le plan d'action coché : entry.steps = [{label, state}]), puis une ligne {"type": "result", "run_id", "status": "completed"|"failed"|"cancelled", ...} au format RunResult de
+l'interface. Rien n'est plus écrit dans le flux d'une exécution après sa ligne result.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ import json
 import queue
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
@@ -46,6 +51,7 @@ from PIL import Image
 from pydantic import BaseModel
 
 from . import commands, transcription
+from .cancel import CancelToken
 from .challenges import autonomie
 from .challenges.manipulation import Ambiguity
 from .config import Config
@@ -58,7 +64,8 @@ UI_DIST = Path(__file__).resolve().parent.parent / "ui" / "dist"
 EVENT_OF = {"raisonnement": "reasoning", "perception": "perception", "compréhension": "intent",
             "décision": "plan", "plan": "plan", "robot": "command", "saisie": "observation",
             "vérification": "verification", "scénario": "status", "bilan": "status",
-            "question": "question", "erreur": "failure", "étapes": "steps"}
+            "question": "question", "erreur": "failure", "étapes": "steps",
+            "annulation": "cancel"}
 
 
 FEED_NAMES = {"top": "du dessus", "gripper": "de la pince", "depth": "de profondeur"}
@@ -77,6 +84,47 @@ def describe_display(cmd: dict) -> str:
             " et ".join(f"caméra {FEED_NAMES[c]}" for c in feeds["names"])
         parts.append(f"{which} {'visible(s)' if feeds['show'] else 'masquée(s)'}")
     return "Demande d'affichage : " + ", ".join(parts) + "."
+
+
+TERMINAL = ("completed", "failed", "cancelled")
+
+
+class Execution:
+    """Une commande envoyée au bras, identifiée par run_id : son état, son jeton d'arrêt et son flux NDJSON.
+
+    États : pending (en file) -> running -> completed | failed, ou -> cancelling -> cancelled. Les transitions se font
+    sous verrou ; une fois l'état final atteint, plus rien n'est écrit dans le flux (une réponse tardive de l'agent ou
+    de la sandbox est ignorée), et l'exécution ne peut ni reprendre ni toucher une autre exécution."""
+
+    def __init__(self) -> None:
+        self.id = uuid.uuid4().hex
+        self.state = "pending"
+        self.token = CancelToken()
+        self.q: queue.Queue = queue.Queue()
+        self.done = threading.Event()
+        self.lock = threading.Lock()
+        self.created = time.time()
+
+    def emit(self, item: dict) -> bool:
+        with self.lock:
+            if self.state in TERMINAL:
+                return False
+            self.q.put(item)
+            return True
+
+    def status_line(self) -> dict:
+        return {"type": "status", "run_id": self.id, "status": self.state}
+
+    def finish(self, state: str, result: dict) -> bool:
+        """Écrit la ligne result et ferme le flux. Rend False si l'exécution était déjà finie (rien n'est écrit)."""
+        with self.lock:
+            if self.state in TERMINAL:
+                return False
+            self.state = state
+            self.q.put({"type": "result", "run_id": self.id, "status": state, **result})
+            self.q.put(None)
+        self.done.set()
+        return True
 
 
 class RunRequest(BaseModel):
@@ -102,7 +150,30 @@ def to_entry(e: dict) -> dict:
     return entry
 
 
+def stopped_summary(report: dict) -> str:
+    """Message de fin d'une commande arrêtée : ce qui a été fait, ce qui ne l'a pas été, et l'état du bras."""
+    steps = report.get("steps") or []
+    done = sum(s["state"] == "done" for s in steps)
+    cut = sum(s["state"] == "interrupted" for s in steps)
+    not_run = sum(s["state"] == "cancelled" for s in steps)
+    text = "Commande arrêtée à votre demande"
+    if steps:
+        text += f" : {done} étape(s) réalisée(s) sur {len(steps)}, {cut} interrompue(s), {not_run} non exécutée(s)"
+    text += "."
+    arm = [h for h in report.get("arret_bras") or [] if h.get("stop_sent")]
+    if arm:
+        if all(h.get("stop_ok") for h in arm):
+            text += (" Ordre d'arrêt envoyé au bras et accepté par la sandbox ; aucun autre mouvement n'a été commandé "
+                     "(ni repli ni ouverture de pince) : vérifiez la scène avant de relancer.")
+        else:
+            text += (" L'ordre d'arrêt du bras n'a pas été confirmé par la sandbox : un mouvement déjà lancé a pu se "
+                     "terminer. Aucune autre action n'est envoyée ; vérifiez l'état du bras.")
+    return text
+
+
 def verdict(report: dict) -> str:
+    if report.get("cancelled"):
+        return stopped_summary(report)
     if report.get("question"):
         return report["question"]
     if report.get("reponse"):
@@ -175,8 +246,9 @@ class Relay:
         return Response(body, status_code=status, media_type=ctype, headers={"Cache-Control": "no-store"})
 
 
-def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
-    """dry_run : missions jouées sur une scène simulée (dryrun.py), sans jamais appeler la sandbox."""
+def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> FastAPI:
+    """dry_run : missions jouées sur une scène simulée (dryrun.py), sans jamais appeler la sandbox.
+    cancel_wait : secondes pendant lesquelles POST /runs/{id}/cancel attend que la mission ait réellement cessé."""
     app = FastAPI(title="ClawBot")
     sim = {}
     if dry_run:
@@ -189,6 +261,15 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
     # un seul bras : les missions passent une par une, dans l'ordre d'arrivée, par un fil d'exécution unique
     missions: queue.Queue = queue.Queue()
     running = {"n": 0}
+    executions: dict[str, Execution] = {}  # run_id -> exécution, pour l'arrêt ; les plus anciennes finies sont oubliées
+    registry = threading.Lock()
+
+    def register(exe: Execution) -> None:
+        with registry:
+            executions[exe.id] = exe
+            old = sorted((e for e in executions.values() if e.state in TERMINAL), key=lambda e: e.created)
+            for e in old[:max(0, len(executions) - 200)]:
+                del executions[e.id]
 
     def worker():
         while True:
@@ -214,43 +295,87 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
     def stream(robot_url: str | None, **mission) -> StreamingResponse:
         """Met la mission dans la file du bras et suit son déroulement ; si le bras travaille, elle attend son tour."""
         run_cfg = dataclasses.replace(cfg, api_url=(robot_url or cfg.api_url).rstrip("/"))
-        q: queue.Queue = queue.Queue()
+        exe = Execution()
+        register(exe)
+        exe.emit(exe.status_line())
         ahead = missions.qsize() + running["n"]
         if ahead:
-            q.put({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "queue",
-                                            "detail": f"Le bras est occupé : mission en file d'attente, "
-                                                      f"{ahead} mission(s) avant celle-ci."}})
+            exe.emit({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "queue",
+                                               "detail": f"Le bras est occupé : mission en file d'attente, "
+                                                         f"{ahead} mission(s) avant celle-ci."}})
 
         def job():
             from .run import run_mission
+            with exe.lock:  # arrêtée pendant qu'elle attendait son tour : elle ne démarre jamais
+                if exe.state != "pending":
+                    return
+                exe.state = "running"
+            exe.emit(exe.status_line())
             if mission.get("sid"):
                 current["sid"] = mission["sid"]
             if ahead:
-                q.put({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "queue",
-                                                "detail": "C'est mon tour : je commence."}})
+                exe.emit({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "queue",
+                                                   "detail": "C'est mon tour : je commence."}})
             try:
-                on_event = lambda e: q.put({"type": "log", "entry": to_entry(e)})  # noqa: E731
+                on_event = lambda e: exe.emit({"type": "log", "entry": to_entry(e)})  # noqa: E731
                 if dry_run:
-                    report = simulate(run_cfg, on_event, **mission)
+                    report = simulate(run_cfg, on_event, cancel=exe.token, **mission)
                 else:
-                    report = run_mission(run_cfg, on_event=on_event, session=session, **mission)
-                q.put({"type": "result", "ok": report["ok"], "question": report.get("question"),
-                       "choices": report.get("choices") or [], "verification": verdict(report), "steps": [], "log": [],
-                       "report": report,
-                       **({"options": report["options"], "selection": report["selection"]} if report.get("options") else {})})
+                    report = run_mission(run_cfg, on_event=on_event, session=session, cancel=exe.token, **mission)
+                state = "cancelled" if report.get("cancelled") else \
+                    "completed" if report["ok"] or report.get("question") else "failed"
+                exe.finish(state, {"ok": report["ok"], "question": report.get("question"),
+                                   "choices": report.get("choices") or [], "verification": verdict(report),
+                                   "steps": [], "log": [], "report": report,
+                                   # arrêt demandé alors que la mission venait de finir : elle est bien finie
+                                   **({"cancel_too_late": True} if exe.token.cancelled and state != "cancelled" else {}),
+                                   # cartes de sélection : identifiants réels, description, choix simple ou multiple
+                                   **({"options": report["options"], "selection": report["selection"]}
+                                      if report.get("options") else {})})
             except Exception as e:  # run_mission rattrape déjà les erreurs de mission : ceci est un bug
-                q.put({"type": "result", "ok": False, "question": None, "verification": None, "steps": [],
-                       "log": [], "error": f"{type(e).__name__}: {e}"})
-            finally:
-                q.put(None)
+                exe.finish("failed", {"ok": False, "question": None, "verification": None, "steps": [],
+                                      "log": [], "error": f"{type(e).__name__}: {e}"})
+            finally:  # filet : le flux est toujours fermé
+                exe.finish("failed", {"ok": False, "question": None, "verification": None, "steps": [], "log": [],
+                                      "error": "exécution interrompue sans résultat"})
 
         missions.put(job)
 
         def lines():
-            while (item := q.get()) is not None:
+            while (item := exe.q.get()) is not None:
                 yield json.dumps(item, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    @app.post("/runs/{run_id}/cancel")
+    def cancel_run(run_id: str):
+        """Arrête l'exécution run_id et elle seule. En file : retirée, elle ne démarrera jamais. En cours : jeton levé
+        (plus aucune requête, attente ni étape), arrêt du bras envoyé à la sandbox si un mouvement a été commandé, puis
+        attente (cancel_wait, 3 s par défaut) que la mission ait réellement cessé. Déjà finie : rien n'est touché."""
+        with registry:
+            exe = executions.get(run_id)
+        if exe is None:
+            raise HTTPException(404, "exécution inconnue")
+        with exe.lock:
+            state = exe.state
+            if state == "running":
+                exe.state = "cancelling"
+                exe.q.put(exe.status_line())
+        if state == "pending":
+            exe.finish("cancelled", {"ok": False, "question": None, "steps": [], "log": [],
+                                     "verification": "Commande annulée avant son démarrage : aucune étape exécutée.",
+                                     "report": {"cancelled": True, "steps": []}})
+        elif state == "running":
+            exe.token.cancel()  # appelle Context.halt_arm : POST /move/stop si le bras a reçu un mouvement
+        exe.done.wait(cancel_wait)  # la mission peut finir une requête déjà partie (au plus son délai) : on le dit
+        with exe.lock:
+            out = {"run_id": exe.id, "status": exe.state}
+        if state in TERMINAL:
+            out["already"] = True
+        halt = [h for h in exe.token.halt if isinstance(h, dict)]
+        if halt:
+            out["arm"] = halt[0]
+        return out
 
     @app.get("/health")
     def health():
@@ -288,7 +413,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
         return stream(req.robot_url, consigne=None, sid=cmd["id"], seed=req.seed)  # charger un scénario
 
     def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None, selection_mode="manual",
-                 selection=None) -> dict:
+                 selection=None, cancel: CancelToken | None = None) -> dict:
         import random
         from . import dryrun
         from .run import run_mission
@@ -296,7 +421,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
             sim["scene"] = dryrun.random_scene(random.Random(seed), orphan=sim["rng"].random() < 0.5)
         run_dir = Path(run_cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-simulation"
         ctx = dryrun.SimContext(run_cfg, run_dir, sim["scene"], sim["rng"], on_event=on_event, session=session,
-                                pace=1.5)
+                                pace=1.5, cancel=cancel)
         sim["ctx"] = ctx
         try:
             return run_mission(run_cfg, consigne, ctx=ctx, selection_mode=selection_mode, selection=selection)

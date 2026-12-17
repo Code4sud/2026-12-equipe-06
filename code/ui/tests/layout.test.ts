@@ -11,6 +11,7 @@ import {
   initialDisplay,
   isLayoutPreset,
   LAYOUT_PRESETS,
+  layoutLabel,
   visibleLayout,
   type DisplayCommand,
   type DisplayState,
@@ -29,6 +30,7 @@ const both = { cameras: true, stats: true };
 const start = (preset: LayoutPreset = "chat"): DisplayState => initialDisplay(preset, ["top"]);
 const card = (s: DisplayState, preset: LayoutPreset) => displayReducer(s, { type: "preset", preset });
 const say = (s: DisplayState, command: DisplayCommand) => displayReducer(s, { type: "command", command, source: "agent" });
+const pair = (s: DisplayState) => [s.cameras, s.stats];
 /** applies a command and returns the new state with ClawBot's confirmation */
 function talk(s: DisplayState, command: DisplayCommand) {
   const after = say(s, command);
@@ -100,10 +102,45 @@ test("A: cameras from chat only -> Chatbot + caméras", () => {
   assert.equal(text, "Les caméras sont maintenant affichées. L'affichage est passé en mode Chatbot + caméras.");
 });
 
-test("B: statistics from chat only -> full layout", () => {
+test("B: statistics from chat only -> Chatbot + statistiques, cameras stay hidden", () => {
   const { after, text } = talk(start("chat"), { stats: true });
-  assert.equal(activePreset(after), "full");
-  assert.match(text, /mode Chatbot \+ caméras \+ statistiques/);
+  assert.equal(after.cameras, false);
+  assert.equal(after.stats, true);
+  assert.equal(activePreset(after), null); // custom: no predefined card represents it
+  assert.equal(visibleLayout(after, true, true), "statistics");
+  assert.equal(layoutLabel(after), "Chatbot + statistiques");
+  assert.match(text, /^Les statistiques sont maintenant affichées\. .*configuration personnalisée/);
+});
+
+test("bug: « Chatbot uniquement » then the spec's sequence keeps cameras and statistics independent", () => {
+  // 1-4: chat only, « Affiche uniquement les statistiques » ({cameras: false, stats: true} from the server)
+  let s = say(start("chat"), { cameras: false, stats: true });
+  assert.deepEqual([s.cameras, s.stats], [false, true]);
+  assert.equal(visibleLayout(s, true, true), "statistics");
+  assert.equal(activePreset(s), null);
+  // 5-6: « Affiche les caméras »: the three elements, the full card is selected again
+  s = say(s, { cameras: true });
+  assert.deepEqual([s.cameras, s.stats], [true, true]);
+  assert.equal(activePreset(s), "full");
+  assert.equal(visibleLayout(s, true, true), "cameras");
+  // 7-8: « Masque les caméras »: the statistics stay
+  s = say(s, { cameras: false });
+  assert.deepEqual([s.cameras, s.stats], [false, true]);
+  assert.equal(visibleLayout(s, true, true), "statistics");
+  // 9-10: « Masque les statistiques »: the chat takes the whole space, the « Chatbot » card again
+  s = say(s, { stats: false });
+  assert.equal(visibleLayout(s, true, true), "chat");
+  assert.equal(activePreset(s), "chat");
+  assert.equal(s.preset, "chat"); // the saved default never changed
+});
+
+test("custom layouts from the spec table", () => {
+  assert.deepEqual(pair(say(start("full"), { cameras: false, stats: false })), [false, false]); // chatbot only
+  assert.deepEqual(pair(say(start("full"), { cameras: true, stats: false })), [true, false]); // only the cameras
+  assert.deepEqual(pair(say(start("chat"), { cameras: false, stats: true })), [false, true]); // only the statistics
+  assert.deepEqual(pair(say(start("chat"), { cameras: true, stats: true })), [true, true]); // cameras and statistics
+  assert.deepEqual(pair(say(start("cameras"), { cameras: false })), [false, false]); // hide cameras, no stats before
+  assert.deepEqual(pair(say(start("full"), { stats: false })), [true, false]); // hide statistics, cameras stay
 });
 
 test("C: cameras and statistics -> full layout", () => {

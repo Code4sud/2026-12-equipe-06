@@ -79,12 +79,57 @@ export function formatWh(value: number): string {
   return `${value.toLocaleString("fr-FR", { maximumSignificantDigits: 2 })} Wh`;
 }
 
-/** Hover recap of what one request consumed: "Tokens Oreus : 2 119 (1 appel) · ≈ 0,00033 € · ≈ 0,0062 Wh". */
-export function tokenRecap(events: UsageEvent[]): string {
+/** Energy at the relevant scale: "0,0062 Wh", "1,2 kWh". */
+export function formatEnergy(wh: number): string {
+  if (wh >= 1000) return `${(wh / 1000).toLocaleString("fr-FR", { maximumSignificantDigits: 2 })} kWh`;
+  return formatWh(wh);
+}
+
+/** "17 déc. 2026, 20:41:07" in the operator's time zone. */
+export function formatDateTime(ms: number): string {
+  return new Date(ms).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "medium" });
+}
+
+/**
+ * What one ClawBot answer consumed, from the usage Oreus really returned for it. Cost and energy come from
+ * summarizeCompute, the same figures as the statistics panel. A field is null when the data does not exist:
+ * the UI says « Non disponible », never a made-up zero.
+ */
+export interface ResponseMeta {
+  /** when the answer reached the browser (ms since epoch) */
+  at: number | null;
+  /** calls to the Oreus agent that returned a usage for this answer */
+  calls: number;
+  /** measured: usage.total_tokens summed over the calls */
+  tokens: number | null;
+  /** measured, null when Oreus did not split prompt and completion for every call */
+  tokensIn: number | null;
+  tokensOut: number | null;
+  /** estimated cost, euros (statistics panel figure) */
+  costEur: number | null;
+  /** estimated energy, watt-hours (statistics panel figure) */
+  energyWh: number | null;
+}
+
+export function responseMetadata(events: readonly UsageEvent[], at?: number): ResponseMeta {
   const calls = events.filter((e) => e.tokens);
-  if (calls.length === 0) return "Tokens Oreus : 0 (aucun appel à l'agent Oreus)";
+  const meta: ResponseMeta = {
+    at: at ?? null,
+    calls: calls.length,
+    tokens: null,
+    tokensIn: null,
+    tokensOut: null,
+    costEur: null,
+    energyWh: null,
+  };
+  if (calls.length === 0) return meta;
   const c = summarizeCompute(calls.map((e) => ({ event: "", ...e })));
-  const detail =
-    calls.length === 1 ? "1 appel" : `${calls.length} appels : ${calls.map((e) => formatTokens(e.tokens!)).join(" + ")}`;
-  return `Tokens Oreus : ${formatTokens(c.totalTokens)} (${detail}) · ≈ ${formatEur(c.totalEur)} · ≈ ${formatWh(c.totalWh)}`;
+  meta.tokens = c.totalTokens;
+  // the split is only usable if every call carries it: a partial sum would understate the cost
+  if (!calls.every((e) => (e.tokens_in ?? 0) + (e.tokens_out ?? 0) > 0)) return meta;
+  meta.tokensIn = calls.reduce((n, e) => n + (e.tokens_in ?? 0), 0);
+  meta.tokensOut = calls.reduce((n, e) => n + (e.tokens_out ?? 0), 0);
+  meta.costEur = c.totalEur;
+  meta.energyWh = c.totalWh;
+  return meta;
 }

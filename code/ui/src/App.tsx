@@ -55,6 +55,8 @@ export default function App() {
   const [statsOpen, setStatsOpen] = useState(false);
   const [camera, setCamera] = useState<CameraTarget | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
+  // speech-to-text available on the agent server (Oreus ASR key configured)
+  const [dictation, setDictation] = useState(false);
   // visible camera feeds, toggled by asking the agent ("Masque la caméra pince"); a hidden feed is not fetched
   const [cameras, setCameras] = useState<CameraId[]>(initialCameras);
 
@@ -62,8 +64,9 @@ export default function App() {
   useEffect(() => {
     fetch("/health")
       .then((r) => r.json())
-      .then((h: { robot_url?: string; scenarios?: Scenario[] }) => {
+      .then((h: { robot_url?: string; scenarios?: Scenario[]; transcription?: boolean }) => {
         setScenarios(h.scenarios ?? []);
+        setDictation(h.transcription === true);
         if (h.robot_url) {
           setRobotUrl((cur) => cur || (h.robot_url as string));
           setInputUrl((cur) => cur || (h.robot_url as string));
@@ -292,6 +295,7 @@ export default function App() {
           online={connected}
           onSend={send}
           suggestions={suggestions}
+          dictation={dictation}
         />
 
         <aside className={`side ${statsOpen ? "side--stats" : ""}`}>

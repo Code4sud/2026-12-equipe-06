@@ -1,4 +1,4 @@
-"""Configuration : variables d'environnement IQ_API_URL / IQ_OREUS_KEY / IQ_RUNS_DIR / IQ_CALIBRATION_FILE, ou fichier JSON (IQ_CONFIG, défaut code/config.json).
+"""Configuration : variables d'environnement IQ_API_URL / IQ_OREUS_KEY / IQ_OREUS_ASR_KEY / IQ_RUNS_DIR / IQ_CALIBRATION_FILE, ou fichier JSON (IQ_CONFIG, défaut code/config.json).
 
 Ne contient que des réglages du matériel et de l'agent, jamais de position d'objet d'un scénario.
 """
@@ -30,6 +30,12 @@ class Config:
     oreus_url: str = "https://app.oreus.ai/api/v1/external/inference"
     oreus_agent: str = "hackathon-team-6.iqclawbot-compr-hension-des-consignes.1"
     oreus_api_key: str = ""
+    # chat dictation (clawbot/transcription.py): Qwen3-ASR-1.7B through a Oreus *model* API key, distinct from the
+    # agent key above (an agent key cannot call a model). Without a key the microphone button stays hidden.
+    oreus_asr_api_key: str = ""
+    oreus_asr_model: str = "Qwen3-ASR-1.7B"
+    oreus_asr_input: str = "audio_url"   # "audio_url" (base64 data URL) or "file" (POST /files then file_id)
+    oreus_asr_timeout: float = 60.0
 
 
 def load_config() -> Config:
@@ -41,6 +47,9 @@ def load_config() -> Config:
                 setattr(cfg, k, v)
     cfg.api_url = os.environ.get("IQ_API_URL", cfg.api_url)
     cfg.oreus_api_key = os.environ.get("IQ_OREUS_KEY", cfg.oreus_api_key)
+    cfg.oreus_asr_api_key = os.environ.get("IQ_OREUS_ASR_KEY", cfg.oreus_asr_api_key)
+    cfg.oreus_asr_model = os.environ.get("IQ_OREUS_ASR_MODEL", cfg.oreus_asr_model)
+    cfg.oreus_asr_input = os.environ.get("IQ_OREUS_ASR_INPUT", cfg.oreus_asr_input)
     cfg.runs_dir = os.environ.get("IQ_RUNS_DIR", cfg.runs_dir)  # conteneur : volume de données
     cfg.calibration_file = os.environ.get("IQ_CALIBRATION_FILE", cfg.calibration_file)
     return cfg

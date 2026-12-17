@@ -7,6 +7,8 @@
   GET  /robot-state     -> relais de GET /state/robot (la sandbox n'envoie pas d'en-têtes CORS)
   GET  /depth-preview   -> carte de profondeur rendue lisible (PNG 8 bits)
   GET  /camera/{top|gripper} -> relais des caméras : le navigateur n'a pas à voir la sandbox (tailnet privé)
+  POST /transcribe      audio/wav body (PCM) -> {"text"}: chat dictation with Qwen3-ASR-1.7B on Oreus
+                        (clawbot/transcription.py); the Oreus key never leaves the server
 Les relais lisent chaque ressource au plus une fois par seconde, quel que soit le nombre de clients (Relay).
   GET  /                -> l'interface construite par Vite (code/ui/dist)
 
@@ -28,12 +30,13 @@ import cv2
 import numpy as np
 import requests
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel
 
-from . import commands
+from . import commands, transcription
 from .challenges import autonomie
 from .challenges.manipulation import Ambiguity
 from .config import Config
@@ -214,6 +217,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
     @app.get("/health")
     def health():
         return {"status": "ok", "robot_url": cfg.api_url, "busy": bool(running["n"]), "queue": missions.qsize(),
+                "transcription": bool(cfg.oreus_asr_api_key),
                 "scenarios": [{"id": k, "consigne": v["consigne"]} for k, v in sorted(SCENARIOS.items())]}
 
     @app.post("/run")
@@ -257,6 +261,27 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
             return run_mission(run_cfg, consigne, ctx=ctx)
         finally:
             sim["scene"] = ctx.sim
+
+    @app.post("/transcribe")
+    async def transcribe(request: Request):
+        """Dictation: WAV recorded by the browser -> text, inserted in the composer for review before sending.
+        Independent from the mission queue: transcribing never touches the arm."""
+        ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if ctype not in transcription.WAV_TYPES:
+            raise HTTPException(415, "Format audio non pris en charge (WAV attendu).")
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > transcription.MAX_AUDIO_BYTES:
+            raise HTTPException(413, "Enregistrement trop volumineux.")
+        audio = bytearray()
+        async for chunk in request.stream():  # bounded read: a missing or false Content-Length cannot exhaust memory
+            audio += chunk
+            if len(audio) > transcription.MAX_AUDIO_BYTES:
+                raise HTTPException(413, "Enregistrement trop volumineux.")
+        try:
+            text = await run_in_threadpool(transcription.transcribe, cfg, bytes(audio))
+        except transcription.TranscriptionError as e:
+            raise HTTPException(e.status, e.message) from None
+        return {"text": text}
 
     @app.get("/robot-state")
     def robot_state(robot_url: str):  # la sandbox répond parfois en plusieurs secondes : relais partagé

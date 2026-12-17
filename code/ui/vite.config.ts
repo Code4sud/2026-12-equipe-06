@@ -12,6 +12,7 @@ const relay = {
   '/robot-state': AGENT,
   '/run': AGENT,
   '/health': AGENT,
+  '/transcribe': AGENT,
 }
 
 // https://vite.dev/config/

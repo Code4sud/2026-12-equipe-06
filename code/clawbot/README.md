@@ -46,7 +46,7 @@ python -m clawbot serve                     # interface ClawBot sur http://127.0
 python -m clawbot serve --dry-run           # interface en simulation : la sandbox n'est jamais appelée
 python -m clawbot dry-run "Les grands cubes vont sur le plateau rouge." "Range la zone de travail et vérifie le résultat."
 python -m clawbot dry-run --bench 30 --no-oreus   # justesse de l'agent sur des scènes tirées au hasard
-python -m pytest tests/test_clawbot.py -q   # tests hors ligne
+python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests hors ligne
 ```
 
 ## Interface ClawBot
@@ -72,6 +72,9 @@ python -m pytest tests/test_clawbot.py -q   # tests hors ligne
   tout de suite ;
 - **règles annoncées** : « Les grands cubes vont sur le plateau rouge », « Oublie les règles », « Quelles sont les
   règles ? » sont retenues ou rappelées tout de suite, sans bouger le bras ; « Range la zone de travail » les applique ;
+- **dictation**: the microphone button in the input field records the instruction spoken aloud; a second click
+  stops recording (Escape cancels it) and the text recognized by Qwen3-ASR-1.7B is inserted in the field, to be
+  reviewed and edited before sending (see "Dictation" below);
 - caméras du dessus, de la pince et de profondeur en direct ; état du bras dans le panneau de statistiques.
 
 Contrat (`clawbot/server.py`) : `POST /run` renvoie un flux NDJSON, une ligne
@@ -87,6 +90,27 @@ profondeur) : pour essayer l'interface, la file et le dialogue sans occuper le b
 Le raisonnement est aussi écrit dans `journal.jsonl` (catégorie `raisonnement`) et dans la console en ligne de commande.
 
 En développement : `cd ui; npm run dev` (Vite relaie vers le serveur sur le port 8100).
+
+### Dictation (Qwen3-ASR-1.7B)
+
+The browser records the microphone (MediaRecorder), converts the recording to 16 kHz mono PCM WAV (the input rate of
+Qwen3-ASR; Oreus does not accept the WebM that browsers record) and posts it to `POST /transcribe`. The server
+(`clawbot/transcription.py`) validates the audio (empty, silent, too short, too long, wrong format), then calls the
+Oreus Inference API (`/chat/completions`, OpenAI-compatible) with the Qwen3-ASR-1.7B model. The key never leaves the
+server. The recognized text is inserted in the input field for review, never sent directly.
+
+- **Key**: an Oreus *model* API key (Modèles > APIs > Créer une clé, tick Qwen3-ASR-1.7B), in `IQ_OREUS_ASR_KEY` or
+  `oreus_asr_api_key` in `config.json`. The instruction-understanding agent key does not work here: an agent key
+  gives no access to a model. Without a key, `/health` returns `transcription: false` and the microphone is hidden.
+- **Model**: `IQ_OREUS_ASR_MODEL` (default `Qwen3-ASR-1.7B`); check the exact id with `GET /models` and the key.
+- **Audio attachment**: `IQ_OREUS_ASR_INPUT=audio_url` (default: the WAV as a base64 data URL in an `audio_url`
+  part, the format vLLM documents for Qwen3-ASR; Oreus forwards model-key requests untouched to the provider) or
+  `file` (`POST /files`, then a `file` part with its `file_id`, the flow of the Oreus "Files" guide).
+- Limits: 0.3 s to 2 min of recording in the UI (automatic stop), 8 MB and 3 min on the server.
+- Browsers only give microphone access to secure pages (`https://` or `localhost`): on plain `http://<VM>:8100` the
+  microphone button stays hidden. Serve the UI over HTTPS (for example `tailscale serve`) to dictate from another machine.
+- Offline tests: `python -m pytest tests/test_transcription.py -q` (Oreus mocked), `cd ui; npm test` (WAV encoding),
+  `node qa/dictation-qa.mjs` against `vite preview` (real browser, fake microphone, mocked routes).
 
 ## Déploiement Docker (VM Linux)
 

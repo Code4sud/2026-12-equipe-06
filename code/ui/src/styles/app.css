@@ -38,6 +38,10 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 }
 
 .layout--stats { grid-template-columns: minmax(0, 1fr) var(--side-w-wide); }
+/* no camera, statistics only: they take the camera column, no tab */
+.layout--statistics { grid-template-columns: minmax(0, 1fr) var(--side-w); }
+/* no camera and no statistics: the conversation is the whole dashboard */
+.layout--chat { grid-template-columns: minmax(0, 1fr); --chat-w: var(--chat-w-full); }
 
 /* ---------- panel tab, sitting on the divider ---------- */
 
@@ -527,6 +531,8 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   gap: var(--sp-3);
   padding-right: var(--sp-1);
 }
+/* statistics shown directly in the camera area: one column, they scroll if the screen is short */
+.side--direct .side__body { grid-template-columns: minmax(0, 1fr); }
 
 .section__head {
   display: flex;
@@ -546,14 +552,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .section__grow { flex: 1; }
 
 /* ---------- cameras: equal tiles, fixed order ---------- */
-
-.cams__empty {
-  margin: auto;
-  max-width: 28ch;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-caption);
-}
 
 .cams {
   display: grid;
@@ -831,10 +829,15 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 
 @media (max-width: 1040px) {
   .layout,
-  .layout--stats {
+  .layout--stats,
+  .layout--statistics {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
+  /* chat only: a single row, the composer stays at the bottom of the screen */
+  .layout--chat { grid-template-rows: minmax(0, 1fr); }
+  /* cameras alone or statistics alone: the sheet is no taller than its content, the chat gets the rest */
+  .side:not(.side--stats) { height: auto; max-height: 42vh; }
   .side {
     z-index: 2;
     height: 42vh;
@@ -882,6 +885,11 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
     grid-auto-rows: auto;
     align-content: start;
   }
+  /* cameras alone: one column per camera shown, so one or two cameras leave no empty slots */
+  .side:not(.side--stats) .cams {
+    grid-template-columns: repeat(var(--cams, 3), minmax(0, 1fr));
+    max-width: calc(var(--cams, 3) * 280px);
+  }
   .cams > .cam,
   .side--stats .cams > .cam { aspect-ratio: 4 / 3; }
   .side--stats .cams > .cam--main { grid-column: auto; }
@@ -892,6 +900,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   .address input { width: 100%; max-width: none; }
   .statusline span:last-child { display: none; }
   .side { height: 38vh; }
+  .side:not(.side--stats) { height: auto; max-height: 38vh; }
 
   /* stats on top, equal camera strip below */
   .side--stats .side__body {

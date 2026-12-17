@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface CameraFeedProps {
   title: string;
@@ -14,7 +14,14 @@ interface CameraFeedProps {
   onOpen?: () => void;
   /** full-frame variant inside the modal: no border, no corner label */
   embedded?: boolean;
+  /** frame already loaded for this source (camera availability probe): shown at once, no loading placeholder */
+  initialUrl?: string;
+  /** the feed stopped answering (several failures in a row): the dashboard no longer counts it as available */
+  onLost?: () => void;
 }
+
+/** consecutive failed frames after which a feed is reported lost (the last good image stays until then) */
+const LOST_AFTER = 3;
 
 interface FeedState {
   /** source this state belongs to (changing the address invalidates it) */
@@ -36,13 +43,25 @@ export function CameraFeed({
   online,
   onOpen,
   embedded = false,
+  initialUrl,
+  onLost,
 }: CameraFeedProps) {
-  const [feed, setFeed] = useState<FeedState>({ srcKey: "", url: null, failed: false });
+  const [feed, setFeed] = useState<FeedState>(() => ({
+    srcKey: initialUrl ? src : "",
+    url: initialUrl ?? null,
+    failed: false,
+  }));
+  // latest callback, read by the polling loop without restarting it
+  const lostRef = useRef(onLost);
+  useEffect(() => {
+    lostRef.current = onLost;
+  }, [onLost]);
 
   useEffect(() => {
     if (!online || !src) return;
     let alive = true;
     let timer: number | undefined;
+    let failures = 0;
 
     // SEQUENTIAL polling: the next round is scheduled only after the end of
     // the previous one (load or failure). A setInterval stacked requests as
@@ -57,6 +76,7 @@ export function CameraFeed({
       };
       img.onload = () => {
         if (!alive) return;
+        failures = 0;
         setFeed({ srcKey: src, url, failed: false });
         schedule();
       };
@@ -66,6 +86,8 @@ export function CameraFeed({
         setFeed((prev) =>
           prev.srcKey === src && prev.url ? prev : { srcKey: src, url: null, failed: true },
         );
+        failures += 1;
+        if (failures === LOST_AFTER) lostRef.current?.();
         schedule();
       };
       img.src = url;

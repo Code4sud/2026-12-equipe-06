@@ -1,10 +1,12 @@
 """Serveur de l'interface ClawBot (code/ui) : missions de l'agent ClawBot, relais vers la sandbox.
 
   GET  /health          -> {"status", "robot_url" par défaut, "scenarios"}
-  POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?, "selection_mode"?}  -> flux NDJSON
+  POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?, "selection_mode"?, "display"?}  -> NDJSON
+                        display : {"cameras": bool, "stats": bool}, ce que montre le tableau de bord à l'envoi
                         selection_mode : "manual" (défaut, l'agent demande lequel) ou "bypass" (il choisit seul)
                         l'instruction peut être une commande (commands.py) : « Charge le scénario S3 » charge la scène,
-                        « Masque la caméra pince » rend {"ui": {"cameras", "show"}} sans toucher au bras
+                        « Masque la caméra pince » rend {"ui": {"cameras", "show"}} sans toucher au bras,
+                        « Masque les statistiques » rend {"ui": {"stats": false}}
   GET  /robot-state     -> relais de GET /state/robot (la sandbox n'envoie pas d'en-têtes CORS)
   GET  /depth-preview   -> carte de profondeur rendue lisible (PNG 8 bits)
   GET  /camera/{top|gripper} -> relais des caméras : le navigateur n'a pas à voir la sandbox (tailnet privé)
@@ -54,6 +56,27 @@ EVENT_OF = {"raisonnement": "reasoning", "perception": "perception", "compréhen
             "question": "question", "erreur": "failure"}
 
 
+class Display(BaseModel):
+    """Dashboard state sent by the UI: is at least one camera on screen, are there statistics to show."""
+    cameras: bool
+    stats: bool
+
+
+def stats_reply(show: bool, display: Display | None) -> str:
+    """Answer to « Affiche / Masque les statistiques » for the dashboard as it is (the UI applies {"stats": show})."""
+    if display is None:  # older client: no layout known
+        return "J’affiche les statistiques." if show else "Je masque les statistiques."
+    if not display.stats:
+        return ("Il n’y a pour l’instant aucune statistique à afficher." if show
+                else "Aucune statistique n’est affichée pour le moment.")
+    if display.cameras:
+        return "J’ouvre le panneau des statistiques." if show else "Je ferme le panneau des statistiques."
+    if show:
+        return "Les statistiques sont déjà affichées : aucune caméra n’est disponible, elles occupent sa place."
+    return ("Je laisse les statistiques affichées : aucune caméra n’est disponible, elles occupent directement la place "
+            "des caméras. Le panneau sera fermé quand une caméra reviendra.")
+
+
 class RunRequest(BaseModel):
     instruction: str
     robot_url: str | None = None
@@ -61,6 +84,8 @@ class RunRequest(BaseModel):
     seed: int | None = None
     # object selection mode chosen under the chat input; sent with every instruction so the UI stays the reference
     selection_mode: Literal["manual", "bypass"] = "manual"
+    # what the dashboard shows when the instruction is sent, so a display command answers for the real layout
+    display: Display | None = None
 
 
 def to_entry(e: dict) -> dict:
@@ -253,6 +278,9 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
             text = f"{'J’affiche' if cmd['show'] else 'Je masque'} {which}."
             return reply(text, ui={"cameras": cmd["cameras"], "show": cmd["show"]},
                          detail=f"commande d'affichage : {cmd['cameras']} -> {'visible' if cmd['show'] else 'masquée'}")
+        if cmd["cmd"] == "stats":
+            return reply(stats_reply(cmd["show"], req.display), ui={"stats": cmd["show"]},
+                         detail=f"commande d'affichage : statistiques -> {'visibles' if cmd['show'] else 'masquées'}")
         return stream(req.robot_url, consigne=None, sid=cmd["id"], seed=req.seed)  # charger un scénario
 
     def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None, selection_mode="manual") -> dict:

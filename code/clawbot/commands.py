@@ -1,4 +1,5 @@
-"""Commandes adressées à l'agent lui-même, pas au bras : charger un scénario, afficher ou masquer une caméra.
+"""Commandes adressées à l'agent lui-même, pas au bras : charger un scénario, afficher ou masquer une caméra ou le
+panneau des statistiques.
 
 Reconnues par mots-clés avant toute mission (elles n'ont pas besoin de l'agent Oreus). Une phrase qui n'en est pas une
 rend None et part en mission.
@@ -15,18 +16,30 @@ CAMERAS = {"top": r"top|dessus|haut|du dessus|globale|principale|table",
 SHOW = r"affiche|afficher|montre|montrer|active|activer|ouvre|ouvrir|allume|allumer|remets|remettre|voir|vois"
 HIDE = r"masque|masquer|cache|cacher|ferme|fermer|eteins|eteindre|desactive|desactiver|retire|retirer|enleve|" \
        r"enlever|coupe|couper|supprime|supprimer"
+# display commands also understand English ("Hide the stats panel", "Show me the stats again", "Hide the camera")
+SHOW_ANY = SHOW + r"|reaffiche|reafficher|deplie|deplier|show|display|open|reveal|see|unhide|expand"
+HIDE_ANY = HIDE + r"|replie|replier|hide|close|collapse|remove|dismiss"
+STATS = r"statistiques?|statistics?|stats?|telemetrie|telemetry"
 LOAD = r"charge|charger|recharge|recharger|lance|lancer|passe|passer|change|changer|ouvre|ouvrir|bascule|basculer|" \
        r"reinitialise|reinitialiser|reset|remets|remettre|prepare|preparer|va|aller|mets|mettre"
 
 
 def parse(text: str, scenarios: list[str], current: str | None = None) -> dict | None:
     """{"cmd": "scenario", "id": "S3"} | {"cmd": "camera", "camera": "top"|"gripper"|"depth"|"all", "show": bool}
-    | {"cmd": "question", "text": ...} | None (ce n'est pas une commande : c'est une mission)."""
+    | {"cmd": "stats", "show": bool} | {"cmd": "question", "text": ...} | None (ce n'est pas une commande : c'est une
+    mission)."""
     t = canon(text)
+    cameras = re.search(r"\b(cameras?|cams?|flux|videos?|vues?)\b", t)
 
-    if re.search(r"\b(cameras?|cams?|flux|videos?|vues?)\b", t):
-        hide = re.search(rf"\b({HIDE})\b", t)
-        show = re.search(rf"\b({SHOW})\b", t)
+    # statistics panel, told apart from the cameras: a sentence naming a camera stays a camera command
+    if not cameras and re.search(rf"\b({STATS})\b", t):
+        hide = re.search(rf"\b({HIDE_ANY})\b", t)
+        if hide or re.search(rf"\b({SHOW_ANY})\b", t):
+            return {"cmd": "stats", "show": not hide}
+
+    if cameras:
+        hide = re.search(rf"\b({HIDE_ANY})\b", t)
+        show = re.search(rf"\b({SHOW_ANY})\b", t)
         if hide or show:
             names = [k for k, pat in CAMERAS.items() if re.search(rf"\b({pat})\b", t)]
             if not names or re.search(r"\b(toutes|tous)\b", t):

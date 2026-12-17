@@ -110,6 +110,8 @@ async function gotoViewport(v) {
   // wait for the app to mount and for the three feeds to decode their first frame.
   // The remote sandbox can take 6-9 s per image when loaded: allow 45 s.
   await cdp.waitFor(`document.querySelectorAll('.cams .cam img').length === 3 && [...document.querySelectorAll('.cams .cam img')].every(i => i.complete && i.naturalWidth > 0)`, 45000);
+  // the statistics panel opens by default next to the cameras: start every viewport from the closed state
+  await cdp.ev(`(() => { const t = document.querySelector('.drawer-toggle'); if (t?.getAttribute('aria-expanded') === 'true') t.click(); })()`);
   await sleep(600);
 }
 

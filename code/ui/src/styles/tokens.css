@@ -81,4 +81,6 @@
      on intermediate sizes */
   --side-w-wide: min(780px, 55vw);
   --chat-w: 720px;
+  /* conversation alone on the dashboard (no camera, no statistics): wider, still readable */
+  --chat-w-full: 960px;
 }

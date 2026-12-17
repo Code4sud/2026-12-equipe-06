@@ -321,13 +321,16 @@ JAW_OFFSET = 0.004     # demi-épaisseur de la mâchoire fixe : du repère point
 APPROACH = 0.05        # marge d'approche au-dessus de l'objet
 RELEASE_GAP = 0.006    # le cube est lâché quelques mm au-dessus du plateau
 HELD_MIN = 0.22        # part minimale de la couleur du cube entre les mâchoires (caméra de pince)
+# shortcut: écart des mâchoires pince ouverte (gripper_open = 60°), extrapolé des angles mesurés cube tenu
+# (25 mm -> 17,5°, 35 mm -> 25,5°) ; à mesurer sur la sandbox si les boules sont manquées d'un côté
+OPEN_GAP = 0.070
 
 
 def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
-    """Articulations qui mettent le cube (centre center_xy) entre les mâchoires, pince verticale.
+    """Articulations qui mettent l'objet (centre center_xy) entre les mâchoires, pince verticale.
 
-    La mâchoire mobile s'ouvre vers -x local : la mâchoire fixe doit longer une face du cube,
-    donc la pointe est décalée du centre d'un demi-côté dans ce sens.
+    La mâchoire mobile s'ouvre vers -x local : la pointe (mâchoire fixe) est décalée du centre de side / 2 dans ce
+    sens. side = côté du cube (la mâchoire fixe longe une face), ou écart des mâchoires ouvertes pour centrer une boule.
     """
     _, R = rb.plan(center_xy[0], center_xy[1], z_tip, yaw)
     open_dir = -R[:2, 0] / max(np.linalg.norm(R[:2, 0]), 1e-6)
@@ -381,13 +384,17 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
     for attempt in range(1, max_attempts + 1):
         x, y, z_top = cube["xyz"]
         yaw = -cube["yaw_img_deg"] % 90  # image -> robot : les axes sont échangés et inversés
-        q_grasp = jaw_pose(rb, (x, y), cfg.z_table + GRASP_HEIGHT, side, yaw)
-        q_above = jaw_pose(rb, (x, y), z_top + APPROACH, side, yaw)
+        # une boule roule dès qu'une mâchoire la touche : centrée entre les deux, elle est poussée par la mobile contre
+        # la fixe et serrée entre elles ; un cube, lui, ne roule pas : la mâchoire fixe longe une face
+        width = OPEN_GAP if cube.get("shape") == "boule" else side
+        q_grasp = jaw_pose(rb, (x, y), cfg.z_table + GRASP_HEIGHT, width, yaw)
+        q_above = jaw_pose(rb, (x, y), z_top + APPROACH, width, yaw)
         ctx.log("plan", f"essai {attempt} : saisie du cube centré en ({x:.3f}, {y:.3f}), mâchoires à {yaw:.0f}°")
         size = f"{cube['height_mm']:.0f} mm de diamètre" if cube.get("shape") == "boule" else f"{side * 1000:.0f} mm de côté"
         ctx.think(f"{'Premier essai' if attempt == 1 else f'Essai {attempt}'} : {the(cube)} ({size}) est à "
                   f"{x * 100:.1f} cm devant et {y * 100:+.1f} cm de côté. J'oriente les mâchoires à {yaw:.0f}°"
-                  + (", " if cube.get("shape") == "boule" else " sur ses faces, ")
+                  + (", je la centre entre les deux mâchoires ouvertes pour qu'elles la serrent ensemble sans "
+                     "qu'elle roule, " if cube.get("shape") == "boule" else " sur ses faces, ")
                   + f"j'approche par le dessus puis je descends à {GRASP_HEIGHT * 100:.0f} cm de la table pour ne pas la toucher.")
         rb.gripper(cfg.gripper_open)
         rb.go(q_above, "au-dessus du cube :")
@@ -401,11 +408,14 @@ def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | N
             ctx.think(f"Bras levé, la caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en "
                       f"faut plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens {the(cube)}.")
             return cube, angle, None
-        ctx.log("vérification", "saisie ratée : nouvelle perception de la scène")
+        last = attempt == max_attempts
+        ctx.log("vérification", "saisie ratée" + ("" if last else " : nouvelle perception de la scène"))
         ctx.think(("La pince s'est refermée complètement : je n'ai rien attrapé." if empty else
                    f"Je ne vois que {frac:.0%} de {cube['color']} entre les mâchoires : je n'ai pas saisi {the(cube)}.")
-                  + f" Je replie le bras et je regarde à nouveau la table, car {the(cube)} a pu bouger.")
+                  + ("" if last else f" Je replie le bras et je regarde à nouveau la table, car {the(cube)} a pu bouger."))
         rb.gripper(cfg.gripper_open)
+        if last:  # plus d'essai : une nouvelle perception ne servirait à rien ici
+            break
         ctx.park()
         after = ctx.observe_stable(f"après saisie ratée (essai {attempt})")
         moved = find_same(after, cube, max_dist=0.10)

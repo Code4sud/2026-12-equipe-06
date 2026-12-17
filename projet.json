@@ -2,10 +2,12 @@
   "nom": "ClawBot",
   "pitch": "Un agent qui pilote un bras robotique SO-101 à partir d'une consigne en français : il observe, planifie, agit, vérifie lui-même le résultat et demande une précision quand la consigne est ambiguë.",
   "description": "Les robots industriels exécutent des séquences programmées : efficace quand la scène est connue, fragile dès que la tâche change. ClawBot reçoit un ordre en français courant (« Range les cubes selon leur couleur », « Range la zone de travail et vérifie le résultat ») et trouve seul comment l'exécuter avec le bras SO-101 de la sandbox iQANTO.\n\nUn agent Oreus traduit la consigne en objectif structuré (règles de tri, exceptions, synonymes), avec un analyseur par règles en secours. La perception (couleur et profondeur, OpenCV) localise cubes et plateaux sur la caméra du dessus ; l'agent planifie l'ordre des gestes et les emplacements de dépôt, calcule les mouvements par cinématique inverse et les envoie par l'API REST du bras. Il vérifie à chaque étape : caméra de pince après la saisie puis avant de lâcher, nouvelle perception après chaque dépôt, contrôle final règle par règle. Devant une consigne ambiguë il pose une question au lieu de deviner, et il explique son raisonnement en direct.\n\nEn trois jours, nous avons construit : les défis Manipulation, Compréhension et Autonomie agentique (scénarios S1 à S4 et S7 à S9), une conversation avec mémoire (règles annoncées, questions et réponses), une file de missions et des commandes caméra et scénario dans le chat, une interface React où les flux caméra sont relayés par le serveur, un déploiement Docker, et une simulation locale avec un arbitre indépendant (180 conversations sur 180 réussies, aucun succès annoncé à tort). Aucune position n'est écrite en dur et chaque appel à l'API est journalisé.",
-  "ecoles": ["Epitech"],
-  "equipe": ["Nicolas Audibert", "Maxime Coustabeau"],
+  "ecoles": ["Epitech", "Simplon Sud"],
+  "equipe": ["Nicolas Audibert", "Maxime Coustabeau", "Imane El Halimi", "Jules Liegeois"],
+  "pitcheurs": ["Imane El Halimi", "Nicolas Audibert"],
+  "demo_ordinateur": "Maxime Coustabeau",
   "stack": ["Python", "FastAPI", "OpenCV", "NumPy", "Oreus", "React", "TypeScript", "Vite", "Docker", "pytest"],
   "demo": "http://146.59.131.64:8100/",
   "video": "",
-  "captures": ["captures/clawbot-accueil.jpg", "captures/clawbot-question.jpg", "captures/clawbot-plan.jpg", "captures/clawbot-controle.jpg", "captures/s2-perception-avant.jpg", "captures/s2-camera-pince.jpg", "captures/s2-controle-final.jpg", "captures/s1-avant.jpg", "captures/s1-apres.jpg", "captures/s8-avant.jpg", "captures/s8-apres.jpg"]
+  "captures": ["captures/clawbot-accueil.jpg", "captures/clawbot-question.jpg", "captures/clawbot-plan.jpg", "captures/s2-perception-avant.jpg", "captures/s2-camera-pince.jpg", "captures/clawbot-controle.jpg"]
 }

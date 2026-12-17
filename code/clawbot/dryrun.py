@@ -25,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .challenges import manipulation
-from .challenges.manipulation import describe_scene
+from .challenges.manipulation import describe_scene, fits, same_sort
 from .config import Config
 from .run import Context, run_mission
 from .session import Session
@@ -127,8 +127,7 @@ class SimContext(Context):
         return self.observe(label)
 
     def _find(self, cube: dict) -> dict | None:
-        near = [c for c in self.sim["cubes"] if c["color"] == cube["color"] and c["size"] == cube["size"]
-                and math.dist(c["xyz"][:2], cube["xyz"][:2]) < 0.03]
+        near = [c for c in self.sim["cubes"] if same_sort(c, cube) and math.dist(c["xyz"][:2], cube["xyz"][:2]) < 0.03]
         return min(near, key=lambda c: math.dist(c["xyz"][:2], cube["xyz"][:2])) if near else None
 
     def pick(self, cube: dict, max_attempts: int = 3):
@@ -256,10 +255,10 @@ def _expected(scene: dict, rules: list[dict]) -> dict[int, str | None]:
         dest = None
         for r in rules:
             spec = r["cube"]
-            if any(cube[k] != spec[k] for k in ("color", "size") if k in spec):
+            if not fits(cube, spec):
                 continue
             if "side" in spec:
-                group = sorted((c for c in scene["cubes"] if all(c[k] == spec[k] for k in ("color", "size") if k in spec)),
+                group = sorted((c for c in scene["cubes"] if fits(c, spec)),
                                key=lambda c: c["px"][0])
                 if cube is not {"gauche": group[0], "droite": group[-1]}.get(spec["side"], group[len(group) // 2]):
                     continue

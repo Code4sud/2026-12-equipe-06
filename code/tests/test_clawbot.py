@@ -8,11 +8,11 @@ from clawbot.challenges.manipulation import Ambiguity, parse, select
 
 def test_parse_s1_s2_and_variants():
     assert parse("Dépose le cube bleu sur le plateau bleu.") == {
-        "action": "place", "cube": {"color": "bleu"}, "tray": {"color": "bleu"}}
+        "action": "place", "cube": {"color": "bleu", "shape": "cube"}, "tray": {"color": "bleu"}}
     assert parse("Dépose le grand cube jaune sur le plateau de droite.") == {
-        "action": "place", "cube": {"color": "jaune", "size": "grand"}, "tray": {"side": "droite"}}
+        "action": "place", "cube": {"color": "jaune", "size": "grand", "shape": "cube"}, "tray": {"side": "droite"}}
     assert parse("Mets le petit cube rouge dans le plateau de gauche") == {
-        "action": "place", "cube": {"color": "rouge", "size": "petit"}, "tray": {"side": "gauche"}}
+        "action": "place", "cube": {"color": "rouge", "size": "petit", "shape": "cube"}, "tray": {"side": "gauche"}}
     assert parse("Prends le cube jaune")["action"] == "take"
 
 
@@ -207,22 +207,23 @@ def test_move_rejected_by_transient_500_is_resent(monkeypatch):
 def test_synonyms_map_to_known_words():
     from clawbot.challenges import parse as parse_any
     assert parse_any("Pose la grosse boîte azur sur la plateforme de droite") == {
-        "action": "place", "cube": {"size": "grand", "color": "bleu"}, "tray": {"side": "droite"}}
+        "action": "place", "cube": {"size": "grand", "color": "bleu", "shape": "cube"}, "tray": {"side": "droite"}}
     assert parse_any("Mets le bloc doré dans le bac bleu") == {
-        "action": "place", "cube": {"color": "jaune"}, "tray": {"color": "bleu"}}
+        "action": "place", "cube": {"color": "jaune", "shape": "cube"}, "tray": {"color": "bleu"}}
 
 
 def test_sort_instructions_and_variants():
     from clawbot.challenges import parse as parse_any
-    by_color = [{"cube": {}, "tray": {"color": "same"}}]
+    by_color = [{"cube": {"shape": "cube"}, "tray": {"color": "same"}}]
     for t in ("Range tous les cubes sur les plateaux de même couleur.", "Range les cubes selon leur couleur.",
               "Trie les boîtes par couleur", "Mets chaque bloc sur la plateforme de sa couleur"):
         assert parse_any(t) == {"action": "sort", "rules": by_color}, t
-    s4 = {"action": "sort", "rules": [{"cube": {"size": "grand"}, "tray": {"color": "rouge"}},
-                                      {"cube": {"size": "petit"}, "tray": {"color": "bleu"}}]}
+    s4 = {"action": "sort", "rules": [{"cube": {"size": "grand", "shape": "cube"}, "tray": {"color": "rouge"}},
+                                      {"cube": {"size": "petit", "shape": "cube"}, "tray": {"color": "bleu"}}]}
     assert parse_any("Mets les grands cubes sur le plateau rouge et les petits sur le bleu.") == s4
     assert parse_any("Mets les grosses boîtes dans le bac rouge et les mini dans la plateforme bleue") == s4
-    assert parse_any("Range les petites boîtes selon leur couleur")["rules"] == [{"cube": {"size": "petit"}, "tray": {"color": "same"}}]
+    assert parse_any("Range les petites boîtes selon leur couleur")["rules"] == [
+        {"cube": {"size": "petit", "shape": "cube"}, "tray": {"color": "same"}}]
     assert parse_any("Dépose le cube bleu sur le plateau bleu.")["action"] == "place"  # un seul cube : manipulation
     with pytest.raises(Ambiguity):
         parse_any("Range les cubes")
@@ -372,11 +373,11 @@ def test_challenge4_parse():
               "Exécute le rangement. Si la consigne est ambiguë, demande une précision avant d'agir.", "Remets tout en ordre"):
         assert parse_any(t) == {"action": "tidy"}, t
     assert parse_any("Les grands cubes vont sur le plateau rouge.") == {
-        "action": "announce", "rules": [{"cube": {"size": "grand"}, "tray": {"color": "rouge"}}]}
+        "action": "announce", "rules": [{"cube": {"size": "grand", "shape": "cube"}, "tray": {"color": "rouge"}}]}
     assert parse_any("Oublie les règles")["action"] == "forget"
     assert parse_any("C'est quoi les règles ?")["action"] == "rules"
     assert parse_any("Range les petits cubes par couleur, sauf le bleu le plus à droite qui va sur le plateau jaune.")["rules"][0] == \
-        {"cube": {"size": "petit", "color": "bleu", "side": "droite"}, "tray": {"color": "jaune"}}
+        {"cube": {"size": "petit", "shape": "cube", "color": "bleu", "side": "droite"}, "tray": {"color": "jaune"}}
 
 
 def test_challenge4_conversation_rule_question_answer(tmp_path):
@@ -436,3 +437,49 @@ def test_real_arm_pick_and_drop_check_gripper_camera():
     calls.clear()
     assert manipulation.drop(ctx, cube, tray) is False
     assert calls == ["au-dessus du plateau :"]  # ni descente ni ouverture : le cube a glissé
+
+
+# ---------------------------------------------------------------- boules (sphères) et cubes
+
+def test_shape_detected_from_top_view():
+    """Vu de dessus, une boule remplit son cercle circonscrit, un cube non (mesuré sur la sandbox : 1,00 contre 0,67)."""
+    import cv2
+    from clawbot.perception import detect
+    rgb = np.full((300, 400, 3), 128, np.uint8)
+    depth = np.full((300, 400), 1000, np.uint16)
+    cv2.circle(rgb, (100, 150), 14, (0, 0, 220), -1)
+    cv2.circle(depth, (100, 150), 14, 975, -1)
+    cv2.rectangle(rgb, (250, 135), (278, 163), (0, 0, 220), -1)
+    cv2.rectangle(depth, (250, 135), (278, 163), 975, -1)
+    cubes = detect(rgb, depth, None)["cubes"]
+    assert [(c["id"], c["shape"]) for c in cubes] == [("boule-rouge-0", "boule"), ("cube-rouge-1", "cube")]
+
+
+def test_shape_in_instructions_and_sorting():
+    from clawbot.challenges import parse as parse_any
+    from clawbot.challenges.tri import assign
+    assert parse_any("Range les boules rouges sur le plateau rouge")["rules"] == [
+        {"cube": {"color": "rouge", "shape": "boule"}, "tray": {"color": "rouge"}}]
+    assert parse_any("Mets la sphère jaune dans le bac bleu")["cube"] == {"color": "jaune", "shape": "boule"}
+    assert parse_any("Mets les grosses balles dans le bac rouge et les petites dans le bleu")["rules"][1]["cube"] == \
+        {"size": "petit", "shape": "boule"}
+    assert "shape" not in parse_any("Range les objets rouges sur le plateau rouge")["rules"][0]["cube"]
+    red_tray = _tray("rouge", 0.30, 0.0, 600)
+    boule = {**_scube("rouge", "petit", 0.15, 0.05, 100), "shape": "boule", "id": "boule-rouge-100"}
+    cube = {**_scube("rouge", "petit", 0.15, -0.05, 300), "shape": "cube"}
+    scene = {"cubes": [boule, cube], "trays": [red_tray]}
+    for words, moved in (("boules", ["boule-rouge-100"]), ("cubes", ["cube-rouge-300"]), ("objets", ["boule-rouge-100", "cube-rouge-300"])):
+        todo, _ = assign(scene, parse_any(f"Range les {words} rouges sur le plateau rouge")["rules"])
+        assert sorted(c["id"] for c, _ in todo) == moved, words
+
+
+def test_sort_with_no_matching_object_asks_instead_of_succeeding():
+    """Constaté sur la sandbox : « range les boules rouges » sans boule rouge en vue concluait « réussi »."""
+    from types import SimpleNamespace
+    from clawbot.challenges.manipulation import NotFound
+    from clawbot.challenges.tri import solve
+    ctx = SimpleNamespace(log=lambda *a, **k: None, think=lambda m: None)
+    scene = {"cubes": [{**_scube("rouge", "petit", 0.15, 0.05, 100), "shape": "cube"}],
+             "trays": [_tray("rouge", 0.30, 0.0, 600)]}
+    with pytest.raises(NotFound):
+        solve(ctx, {"rules": [{"cube": {"color": "rouge", "shape": "boule"}, "tray": {"color": "rouge"}}]}, scene)

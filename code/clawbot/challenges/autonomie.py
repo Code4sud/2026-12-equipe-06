@@ -68,7 +68,7 @@ def parse(instruction: str) -> dict | None:
     tidy = re.search(rf"\b({TIDY_VERB})\b.*\b({TIDY_OBJECT})\b", t) or re.search(ANNOUNCED, t) \
         or re.search(r"\b(re)?(mets|mettre)( tout| la scene| la table)? en ordre\b", t) \
         or re.fullmatch(rf"\W*({TIDY_VERB})\W*", t)
-    if tidy and not re.search(r"\b(les|tous|toutes|chaque) (petits? |grands? )?cubes?\b", t.split(":")[0]):
+    if tidy and not re.search(r"\b(les|tous|toutes|chaque) (petits? |grands? )?(cube|boule|objet)s?\b", t.split(":")[0]):
         rules = _rules_of(t)
         return {"action": "tidy", **({"rules": rules} if rules else {})}
     announce = re.search(r"\b(regles?|desormais|dorenavant|a partir de maintenant|retiens|souviens toi|note que)\b", t)
@@ -169,7 +169,7 @@ def solve(ctx, goal: dict, scene: dict) -> dict:
     if left:
         missing = []
         for cube, _ in left:
-            spec = {"color": cube["color"], "size": cube["size"]}
+            spec = {"color": cube["color"], "size": cube["size"], "shape": cube.get("shape", "cube")}
             if spec not in missing:
                 missing.append(spec)
         names = ", ".join(describe(m, "cube") for m in missing)

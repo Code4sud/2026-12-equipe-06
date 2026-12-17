@@ -12,6 +12,7 @@ from .calibration import Calibration
 
 # teintes OpenCV (0-179)
 HUES = {"rouge": [(0, 10), (170, 180)], "jaune": [(20, 40)], "vert": [(45, 85)], "bleu": [(95, 135)]}
+ROUND_MIN = 0.85  # part du cercle circonscrit remplie au-delà de laquelle l'objet est une boule
 
 
 def decode(png: bytes, depth: bool = False) -> np.ndarray:
@@ -59,7 +60,10 @@ def detect(rgb: np.ndarray, depth: np.ndarray, calib: Calibration | None, cube_s
             # shortcut: deux cubes collés de même couleur forment une seule composante ; à séparer si un scénario le demande
             size = "grand" if height > (cube_small_mm + cube_large_mm) / 2 else "petit"
             (_, _), (w, h), ang = cv2.minAreaRect(np.column_stack([us, vs]).astype(np.float32))
-            cube = {"kind": "cube", "color": color, "size": size, "height_mm": round(height, 1),
+            # forme : une boule remplit son cercle circonscrit (≈ 1,0 mesuré sur la sandbox), un cube vu de dessus ≈ 0,67
+            _, r = cv2.minEnclosingCircle(cv2.findNonZero(obj))
+            shape = "boule" if stats[i, cv2.CC_STAT_AREA] / (np.pi * r * r) > ROUND_MIN else "cube"
+            cube = {"kind": "cube", "shape": shape, "color": color, "size": size, "height_mm": round(height, 1),
                     "px": [round(u, 1), round(v, 1)], "depth_mm": round(dz, 1),
                     "side_px": round((w + h) / 2, 1), "yaw_img_deg": round(ang % 90, 1)}
             if calib:
@@ -89,7 +93,7 @@ def detect(rgb: np.ndarray, depth: np.ndarray, calib: Calibration | None, cube_s
     for objs in (cubes, trays):
         objs.sort(key=lambda o: o["px"][0])
         for i, o in enumerate(objs):
-            o["id"] = f"{o['kind']}-{o['color']}-{i}"
+            o["id"] = f"{o.get('shape', o['kind'])}-{o['color']}-{i}"
     return {"cubes": cubes, "trays": trays}
 
 
@@ -107,7 +111,7 @@ def annotate(rgb: np.ndarray, scene: dict) -> np.ndarray:
     for c in scene["cubes"]:
         u, v = map(int, c["px"])
         cv2.circle(out, (u, v), 4, (0, 255, 0), -1)
-        cv2.putText(out, f"{c['color']} {c['size']}", (u + 8, v - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
+        cv2.putText(out, f"{c['shape']} {c['color']} {c['size']}", (u + 8, v - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
     return out
 
 

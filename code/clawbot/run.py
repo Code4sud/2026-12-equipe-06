@@ -12,7 +12,7 @@ from .api import APIError, RobotAPI
 from .calibration import Calibration
 from . import challenges
 from .challenges import autonomie, manipulation, tri
-from .challenges.manipulation import Ambiguity, describe_scene, select
+from .challenges.manipulation import Ambiguity, describe_scene, fits, same_sort, select
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
@@ -49,14 +49,14 @@ class Context:
         Si l'agent avait posé une question, le message est d'abord lu comme sa réponse : il complète la consigne en
         attente (l'agent Oreus reçoit l'échange entier)."""
         pending, self.session.pending = self.session.pending, None
-        messages = [{"role": "user", "content": consigne}]
+        messages = [SHAPES_PROMPT, {"role": "user", "content": consigne}]
         if pending:
             goal = autonomie.answer(pending, consigne)
             if goal:
                 self.think(f"Je lis ce message comme la réponse à ma question ; je reprends la consigne en attente "
                            f"« {pending['consigne']} » avec cette précision.")
                 return goal
-            messages = [{"role": "user", "content": pending["consigne"]},
+            messages = [SHAPES_PROMPT, {"role": "user", "content": pending["consigne"]},
                         {"role": "assistant", "content": json.dumps({"question": pending["question"]}, ensure_ascii=False)},
                         {"role": "user", "content": consigne}]
         if self.oreus:
@@ -117,7 +117,7 @@ class Context:
     def observe_stable(self, label: str, tries: int = 10) -> dict:
         """Les objets d'un scénario apparaissent en hauteur et tombent : on attend deux perceptions identiques."""
         def key(sc):
-            return sorted((o["kind"], o["color"], o.get("size", ""), round(o["xyz"][0], 2), round(o["xyz"][1], 2),
+            return sorted((o.get("shape", o["kind"]), o["color"], o.get("size", ""), round(o["xyz"][0], 2), round(o["xyz"][1], 2),
                            round(o["xyz"][2], 2)) for o in sc["cubes"] + sc["trays"])
         prev = self.observe(f"{label} (attente de stabilité)")
         for _ in range(tries):
@@ -146,11 +146,21 @@ class Context:
         name = f"obs{self.n_obs:02d}"
         cv2.imwrite(str(self.dir / f"{name}.png"), annotate(rgb, scene))
         (self.dir / f"{name}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1), encoding="utf-8")
-        summary = ", ".join(f"{c['size']} {c['color']}" for c in scene["cubes"]) or "aucun cube"
-        self.log("perception", f"{label} : {len(scene['cubes'])} cubes ({summary}), "
+        summary = ", ".join(f"{c['size']} {c['color']}" + (" (boule)" if c["shape"] == "boule" else "")
+                            for c in scene["cubes"]) or "aucun objet"
+        self.log("perception", f"{label} : {len(scene['cubes'])} objets ({summary}), "
                                f"{len(scene['trays'])} plateaux ({', '.join(t['color'] for t in scene['trays'])})",
                  image=f"{name}.png")
         return scene
+
+
+# complément aux instructions de l'agent Oreus (rédigées pour des cubes seuls), envoyé avec chaque consigne
+SHAPES_PROMPT = {"role": "system", "content": (
+    "La scène peut aussi contenir des boules (sphères). Dans \"cube\" (objet à déplacer), ajoute le critère "
+    "\"shape\" : \"boule\" si la consigne parle de boules, sphères, balles ou billes ; \"cube\" si elle dit "
+    "cube, boîte, bloc ou brique ; rien si elle dit objet, pièce ou élément. Exemple : « Range les boules rouges "
+    "sur le plateau rouge » donne {\"action\": \"sort\", \"rules\": [{\"cube\": {\"color\": \"rouge\", "
+    "\"shape\": \"boule\"}, \"tray\": {\"color\": \"rouge\"}}]}.")}
 
 
 def evaluate(attendu: dict, initial: dict, final: dict) -> dict:
@@ -162,7 +172,7 @@ def evaluate(attendu: dict, initial: dict, final: dict) -> dict:
     except Ambiguity as e:
         return {"ok": False, "ecart": f"plateau attendu introuvable : {e}"}
     spec = attendu["cube"]
-    match = lambda c: all(c.get(k) == v for k, v in spec.items())
+    match = lambda c: fits(c, spec)
     before = [c for c in initial["cubes"] if match(c) and point_in_tray(c["xyz"], tray)]
     inside = [c for c in final["cubes"] if match(c) and point_in_tray(c["xyz"], tray)]
     ok = len(inside) > len(before)
@@ -175,7 +185,7 @@ def evaluate(attendu: dict, initial: dict, final: dict) -> dict:
     for c0 in initial["cubes"]:
         if match(c0):
             continue
-        near = [c for c in final["cubes"] if c["color"] == c0["color"] and c["size"] == c0["size"]
+        near = [c for c in final["cubes"] if same_sort(c, c0)
                 and ((c["xyz"][0] - c0["xyz"][0]) ** 2 + (c["xyz"][1] - c0["xyz"][1]) ** 2) ** 0.5 < 0.02]
         if not near:
             moved.append(c0["id"])

@@ -3,6 +3,9 @@
 Configuration de l'agent créé sur app.oreus.ai (Agents > Mes agents). Copie de référence : l'agent lit ses
 instructions dans Oreus, pas dans ce fichier. À recopier si l'agent est recréé.
 
+Les boules (sphères) ne sont pas dans ces instructions : `run.py:SHAPES_PROMPT` les complète à chaque appel
+(critère `"shape": "cube" | "boule"` dans `"cube"`).
+
 ## Instructions (Système de prompt)
 
 Tu traduis une consigne en français en un objectif JSON. Réponds UNIQUEMENT avec un objet JSON, sans texte autour ni bloc de code.

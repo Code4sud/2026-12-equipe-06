@@ -311,6 +311,7 @@ export default function App() {
 
         <aside className={`side ${statsOpen ? "side--stats" : ""}`}>
           <button
+            type="button"
             className={`drawer-toggle ${statsOpen ? "drawer-toggle--open" : ""}`}
             onClick={() => setStatsOpen((v) => !v)}
             aria-expanded={statsOpen}
@@ -320,7 +321,7 @@ export default function App() {
           >
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path
-                d={statsOpen ? "M6 3l5 5-5 5" : "M10 3L5 8l5 5"}
+                d="M10 3L5 8l5 5"
                 stroke="currentColor"
                 strokeWidth="1.8"
                 strokeLinecap="round"

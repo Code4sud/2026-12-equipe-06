@@ -41,8 +41,10 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 
 /* ---------- panel tab, sitting on the divider ---------- */
 
-/* the tab belongs to the panel when closed (surface background, right edge merged
-   with the panel), to the chat when open (bg background, left edge merged) */
+/* One pill, same shape, border and shadow whether the panel is open or closed.
+   Open/closed is told apart by the chevron direction and the accent colour,
+   never by a hover-like look; hover, press and focus behave the same in both
+   states. The chevron turns with a transform (no path swap, no flicker). */
 .drawer-toggle {
   position: absolute;
   top: 50%;
@@ -56,25 +58,25 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   justify-content: center;
   padding: 0;
   border: 1px solid var(--border);
-  border-right-color: var(--surface);
   border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--muted);
   cursor: pointer;
   box-shadow: var(--shadow);
-  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
 }
 /* click area larger than the tab itself, without covering useful content */
 .drawer-toggle::after { content: ""; position: absolute; inset: -4px -7px; }
-.drawer-toggle:hover { color: var(--text); border-color: var(--border-strong); border-right-color: var(--surface); }
-.drawer-toggle--open {
-  background: var(--bg);
-  border-color: var(--border);
-  border-left-color: var(--bg);
-  color: var(--text);
-  box-shadow: var(--shadow);
-}
-.drawer-toggle--open:hover { border-left-color: var(--bg); border-color: var(--border-strong); }
+.drawer-toggle svg { transition: transform 0.22s ease; }
+/* open: the chevron points back towards the panel edge, in the accent colour */
+.drawer-toggle--open { color: var(--accent); border-color: var(--border-strong); }
+.drawer-toggle--open svg { transform: rotate(180deg); }
+/* hover and press: same feedback in both states, the open accent is kept */
+.drawer-toggle:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-strong); }
+.drawer-toggle:not(.drawer-toggle--open):hover:not(:disabled) { color: var(--text); }
+.drawer-toggle:active:not(:disabled) { background: var(--surface-3); }
+.drawer-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drawer-toggle:disabled { color: var(--faint); box-shadow: none; cursor: default; }
 
 /* ---------- stats drawer ---------- */
 
@@ -682,6 +684,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
   .modepick__opt { transition: none; }
   .layout { transition: none; }
+  .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }
 }
 
 .modal__head {
@@ -718,6 +721,26 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   cursor: pointer;
 }
 .modal__close:hover { color: var(--text); border-color: var(--border-strong); }
+
+/* ---------- shared pill controls ----------
+   Icon buttons, journal toggle, modal close and suggestion chips share the
+   drawer tab's interaction language: same transition, a pressed state, a
+   disabled state, and an expanded state that does not look like hover. */
+.iconbtn,
+.reasoning__toggle,
+.modal__close,
+.suggestion {
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+.iconbtn:active:not(:disabled),
+.reasoning__toggle:active:not(:disabled),
+.modal__close:active:not(:disabled),
+.suggestion:active:not(:disabled) { background: var(--surface-2); }
+.reasoning__toggle[aria-expanded="true"] { color: var(--accent); border-color: var(--border-strong); }
+.iconbtn:disabled,
+.reasoning__toggle:disabled,
+.modal__close:disabled,
+.suggestion:disabled { color: var(--faint); border-color: var(--border); cursor: default; }
 
 .modal__view {
   min-height: 0;
@@ -823,24 +846,17 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
     display: flex;
     flex-direction: column;
   }
-  /* the tab turns horizontal, centred on the divider;
-     the merged edge follows the axis: bottom to the panel (closed), top to the chat (open) */
+  /* the tab turns horizontal, centred on the divider; same states as on desktop,
+     the chevron points up (closed) or down (open) */
   .drawer-toggle {
     top: 0;
     left: 50%;
     transform: translate(-50%, -50%);
     width: 56px;
     height: 22px;
-    border-color: var(--border);
-    border-bottom-color: var(--surface);
   }
-  .drawer-toggle:hover { border-color: var(--border-strong); border-bottom-color: var(--surface); }
-  .drawer-toggle--open {
-    border-color: var(--border);
-    border-top-color: var(--bg);
-  }
-  .drawer-toggle--open:hover { border-color: var(--border-strong); border-top-color: var(--bg); }
   .drawer-toggle svg { transform: rotate(90deg); }
+  .drawer-toggle--open svg { transform: rotate(270deg); }
 
   .side__body { min-height: 0; grid-template-columns: minmax(0, 1fr); }
   /* narrow sheet: stats on top (they scroll), equal camera strip below */

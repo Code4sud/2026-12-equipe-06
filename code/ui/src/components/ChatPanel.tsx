@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
+import { tokenRecap } from "../lib/telemetry";
 import { EVENTS, type ChatMessage } from "../lib/types";
 import { dictationSupported, useDictation } from "../lib/useDictation";
 
@@ -244,7 +245,7 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
   const textClass = message.kind ? `msg__text msg__text--${message.kind}` : "msg__text";
 
   return (
-    <div className="msg">
+    <div className="msg" title={tokenRecap(log)}>
       <div className="msg__agent">
         <Logo size={24} />
         <div className="msg__body">

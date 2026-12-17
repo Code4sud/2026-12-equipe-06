@@ -37,3 +37,12 @@ export function summarizeCompute(events: { event: string; tokens?: number }[]): 
 export function formatTokens(value: number): string {
   return value.toLocaleString("fr-FR");
 }
+
+/** Hover recap of the Oreus tokens one request consumed: "Tokens Oreus : 4 088 (2 appels : 1 969 + 2 119)". */
+export function tokenRecap(events: { tokens?: number }[]): string {
+  const calls = events.flatMap((e) => (e.tokens ? [e.tokens] : []));
+  if (calls.length === 0) return "Tokens Oreus : 0 (aucun appel à l'agent Oreus)";
+  const total = formatTokens(calls.reduce((a, b) => a + b, 0));
+  if (calls.length === 1) return `Tokens Oreus : ${total} (1 appel)`;
+  return `Tokens Oreus : ${total} (${calls.length} appels : ${calls.map(formatTokens).join(" + ")})`;
+}

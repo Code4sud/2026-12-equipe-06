@@ -25,6 +25,7 @@ import {
 import { isExecStatus, nextStatus, requestCancel, stoppableRuns, stopPending } from "./lib/execution";
 import { DEFAULT_SELECTION_MODE, runRequest, selectionText, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
+import { latestSnapshot, sceneStats } from "./lib/scene";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 import { useCameraFrames } from "./lib/useCameraFrames";
 
@@ -207,6 +208,11 @@ export default function App() {
     [messages],
   );
   const compute = useMemo(() => summarizeCompute(allLogs), [allLogs]);
+  // scene content and sorting progress, from the latest perception (Vision data, no extra request)
+  const scene = useMemo(() => {
+    const snap = latestSnapshot(allLogs);
+    return snap ? sceneStats(snap) : null;
+  }, [allLogs]);
 
   const feeds: Record<CameraId, { title: string; subtitle: string; src: string; grip?: boolean }> = useMemo(
     () => ({
@@ -484,7 +490,7 @@ export default function App() {
             <div className="side__body">
               {showStats && (
                 <div className="side__stats">
-                  <StatsPanel robot={robot} compute={compute} online={connected} />
+                  <StatsPanel robot={robot} compute={compute} online={connected} scene={scene} />
                 </div>
               )}
 

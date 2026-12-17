@@ -70,7 +70,7 @@ code/
     planning/      parser de consigne, planificateur, interface LLM
     exec/          gestes physiques + vérification
   sim/             simulateur local (API répliquée, 9 scénarios, 3 vues)
-  ui/              interface React (échange + vues, esbuild)
+  ui/              interface ClawBot (Vite + React + TypeScript)
   tests/           18 tests unitaires
   agent/run_e2e.py les 9 scénarios bout en bout
 Jay/documents/architecture.md   l'architecture détaillée

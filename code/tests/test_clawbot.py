@@ -170,6 +170,8 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     assert lines[-1]["ui"] == {"cameras": ["gripper"], "show": False} and lines[-1]["ok"]
     lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Charge le scénario S3")))).splitlines()]
     assert "Scénario S3 chargé" in lines[-1]["verification"]
+    lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Charge le scénario S5")))).splitlines()]
+    assert "Scénario S5 chargé" in lines[-1]["verification"]  # chargeable même sans attendu évalué
     with pytest.raises(HTTPException):  # les relais n'acceptent qu'une adresse http(s)
         route["/camera/{name}"]("top", "file:///etc/passwd")
     with pytest.raises(HTTPException):

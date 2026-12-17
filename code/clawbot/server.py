@@ -40,7 +40,7 @@ from . import commands, transcription
 from .challenges import autonomie
 from .challenges.manipulation import Ambiguity
 from .config import Config
-from .scenarios import SCENARIOS
+from .scenarios import LOADABLE, SCENARIOS
 from .session import Session
 
 UI_DIST = Path(__file__).resolve().parent.parent / "ui" / "dist"
@@ -223,9 +223,9 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
     @app.post("/run")
     def run(req: RunRequest):
         """Commande immédiate (caméras, règles, question) ou mission du bras (mise en file si le bras travaille)."""
-        if req.scenario and req.scenario not in SCENARIOS:
+        if req.scenario and req.scenario not in LOADABLE:
             raise HTTPException(404, "scénario inconnu")
-        cmd = None if req.scenario else commands.parse(req.instruction, sorted(SCENARIOS), current["sid"])
+        cmd = None if req.scenario else commands.parse(req.instruction, LOADABLE, current["sid"])
         if cmd is None and not req.scenario:
             try:  # retenir, oublier, rappeler des règles : tout de suite, sans attendre le bras
                 memo = autonomie.parse(req.instruction)

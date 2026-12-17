@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
+import { STATUS_LABEL } from "../lib/execution";
 import {
   caretOnFirstLine,
   caretOnLastLine,
@@ -25,6 +26,11 @@ interface ChatPanelProps {
   suggestions?: string[];
   /** the agent server can transcribe speech (GET /health): shows the microphone button */
   dictation?: boolean;
+  /** a command of this window is queued or running: the stop button is shown */
+  stoppable?: boolean;
+  /** a stop was asked for and is not confirmed yet */
+  stopping?: boolean;
+  onStop?: () => void;
 }
 
 function formatElapsed(seconds: number): string {
@@ -40,6 +46,9 @@ export function ChatPanel({
   onSend,
   suggestions = [],
   dictation = false,
+  stoppable = false,
+  stopping = false,
+  onStop,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -263,6 +272,21 @@ export function ChatPanel({
                 </button>
               </>
             )}
+            {/* while a command runs, the stop button sits next to send (orders can still be queued, as before) */}
+            {(stoppable || stopping) && onStop && (
+              <button
+                type="button"
+                className={`stop ${stopping && !stoppable ? "stop--pending" : ""}`}
+                onClick={onStop}
+                disabled={!stoppable}
+                aria-label={stoppable ? "Arrêter la commande en cours" : "Annulation en cours"}
+                title={stoppable ? "Arrêter la commande en cours" : "Annulation en cours…"}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" fill="currentColor" />
+                </svg>
+              </button>
+            )}
             <button
               className="send"
               onClick={submit}
@@ -285,7 +309,11 @@ export function ChatPanel({
                 ? "Enregistrement… cliquez sur ■ pour transcrire, Échap pour annuler"
                 : transcribing
                   ? "Transcription de votre message…"
-                  : "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"}
+                  : stopping && !stoppable
+                    ? "Annulation en cours : ClawBot n'enverra plus aucune action…"
+                    : stoppable
+                      ? "■ pour arrêter la commande en cours · Entrée pour envoyer un nouvel ordre"
+                      : "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"}
             </p>
           )}
         </div>
@@ -300,6 +328,8 @@ const STEP_STATE: Record<PlanStep["state"], string> = {
   done: "fait",
   failed: "échec",
   skipped: "abandonné",
+  interrupted: "interrompue par l'arrêt",
+  cancelled: "non exécutée (arrêt)",
 };
 
 /** The agent's action plan for this mission: each step ticked as the arm goes, with the share done. */
@@ -318,9 +348,22 @@ function ActionPlan({ steps }: { steps: PlanStep[] }) {
         {steps.map((s, i) => (
           <li key={i} className={`plan__step plan__step--${s.state}`} aria-current={s.state === "doing" ? "step" : undefined}>
             <span className="plan__mark" aria-hidden="true">
-              {s.state === "done" ? "✓" : s.state === "failed" ? "✕" : s.state === "skipped" ? "–" : ""}
+              {s.state === "done"
+                ? "✓"
+                : s.state === "failed"
+                  ? "✕"
+                  : s.state === "skipped"
+                    ? "–"
+                    : s.state === "interrupted"
+                      ? "■"
+                      : ""}
             </span>
             <span className="plan__label">{s.label}</span>
+            {(s.state === "interrupted" || s.state === "cancelled") && (
+              <span className="plan__tag" aria-hidden="true">
+                {s.state === "interrupted" ? "interrompue" : "non exécutée"}
+              </span>
+            )}
             <span className="sr-only"> ({STEP_STATE[s.state]})</span>
           </li>
         ))}
@@ -342,6 +385,8 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
   const plan = log.findLast((e) => e.event === "steps")?.steps;
   const last = log[log.length - 1];
   const textClass = message.kind ? `msg__text msg__text--${message.kind}` : "msg__text";
+  // live status of the execution (queued, being stopped); « Arrêtée » is shown with the final text
+  const liveStatus = message.live && message.status && message.status !== "running" ? message.status : null;
 
   return (
     <div className="msg msg--agent">
@@ -363,12 +408,33 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
             </ol>
           )}
 
+          {liveStatus && (
+            <span className={`exec exec--${liveStatus}`} role="status">
+              {STATUS_LABEL[liveStatus]}
+            </span>
+          )}
+
           {message.live ? (
             <div className="msg__note msg__note--live">
-              {last ? `${EVENTS[last.event] ?? last.event} : ${last.detail}` : "L'agent observe la scène…"}
+              {message.status === "cancelling"
+                ? "Arrêt demandé : plus aucune étape ne sera lancée. J'attends la confirmation de l'agent…"
+                : last
+                  ? `${EVENTS[last.event] ?? last.event} : ${last.detail}`
+                  : "L'agent observe la scène…"}
             </div>
           ) : (
-            <div className={textClass}>{message.text}</div>
+            <div className={textClass}>
+              {message.kind === "stopped" && (
+                <span className="exec exec--cancelled">{STATUS_LABEL.cancelled}</span>
+              )}
+              {message.text}
+            </div>
+          )}
+
+          {message.stopError && (
+            <p className="msg__note msg__note--bad" role="alert">
+              {message.stopError}
+            </p>
           )}
 
           {onChoose && message.choices && message.choices.length > 0 && (

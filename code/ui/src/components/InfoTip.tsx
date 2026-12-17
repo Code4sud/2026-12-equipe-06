@@ -1,24 +1,23 @@
-/** Petit « ? » : affiche le descriptif du site au survol ou au focus clavier. */
+import { useRef } from "react";
+import { DocModal } from "./DocModal";
+
+/** Petit « ? » de l'en-tête : un clic ouvre la documentation du projet. */
 export function InfoTip() {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
   return (
-    <span className="info">
+    <>
       <button
         type="button"
         className="iconbtn iconbtn--s"
-        aria-label="À propos de ClawBot"
-        aria-describedby="info-pop"
+        onClick={() => dialogRef.current?.showModal()}
+        aria-label="Ouvrir la documentation de ClawBot"
+        aria-haspopup="dialog"
+        title="Documentation"
       >
         ?
       </button>
-      <span className="info__pop" id="info-pop" role="tooltip">
-        <strong>ClawBot, c'est quoi ?</strong>
-        <span>
-          Un agent IA qui pilote un bras robotique SO101F à partir d'une consigne
-          en français. Il observe la scène par les caméras, planifie ses gestes,
-          agit, puis vérifie lui-même le résultat. Si la consigne est ambiguë, il
-          demande une précision.
-        </span>
-      </span>
-    </span>
+      <DocModal dialogRef={dialogRef} />
+    </>
   );
 }

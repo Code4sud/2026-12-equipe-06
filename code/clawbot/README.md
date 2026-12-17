@@ -57,8 +57,9 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   *Sandbox* (one field holding the current address; « Enregistrer » appears only once it changed, the address is
   validated then applied at once and remembered by the browser), *Disposition* (three presets with a miniature:
   chatbot only, the default; chatbot + cameras; chatbot + cameras + statistics; remembered by the browser under
-  `clawbot:layout`. A preset only decides what may be shown: cameras and statistics are never shown empty, and an
-  agent command such as « Affiche les statistiques » switches to a preset that shows them), *Sélection des objets*
+  `clawbot:layout`; the card checked is always the one matching the screen, « Par défaut » marks the saved one,
+  and a combination with no card, statistics without cameras, is shown as « Affichage personnalisé »), the sandbox
+  link pill (« Connectée » / « Hors ligne » / « Vérification… », from the existing state polling), *Sélection des objets*
   (Manual Selection / Bypass All) and *Agent IA* (read-only: Oreus agent or keywords). The AI provider, the agent
   and every key are set only in `.env` (`IQ_OREUS_URL`, `IQ_OREUS_AGENT`, `IQ_OREUS_KEY`, …) and never reach the
   browser;
@@ -66,9 +67,16 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   ce scénario, ce qui remet sa scène à l'état initial, puis décrit la scène vue ;
 - une consigne est exécutée sur la scène présente (sans rechargement) ; les consignes officielles et ces commandes
   sont proposées en suggestions ;
-- **« Masque la caméra pince »**, « Affiche la caméra top », « Cache toutes les caméras » : l'agent affiche ou masque
-  les flux (choix gardé par le navigateur). Un flux masqué n'est plus demandé au serveur. Ces commandes sont
-  reconnues par mots-clés (`clawbot/commands.py`) avant toute mission et ne touchent pas au bras ;
+- **affichage piloté par la conversation** : « Affiche les caméras », « Affiche les statistiques », « Affiche les
+  caméras et les statistiques », « Masque les caméras », « Cache les statistiques », « Affiche uniquement le
+  chatbot », « Cache tout sauf le chatbot », « Réaffiche tout », « Masque la caméra pince »… Ces commandes sont
+  reconnues par mots-clés (`clawbot/commands.py`) avant toute mission et ne touchent pas au bras. **Un seul état
+  d'affichage** (`ui/src/lib/layout.ts`, `displayReducer`) reçoit les cartes des paramètres, ClawBot et l'onglet des
+  statistiques : la carte cochée suit toujours l'écran (des statistiques demandées depuis « Chatbot » ouvrent la
+  disposition complète ; masquer les caméras en gardant les statistiques donne l'affichage personnalisé, sans zone
+  vide). Seule la disposition choisie dans les paramètres est gardée au rechargement ; une demande faite à ClawBot
+  est temporaire. La confirmation de ClawBot est écrite d'après l'état réellement appliqué ; une commande invalide
+  ne change rien et le dit. Un flux masqué n'est plus demandé au serveur ;
 - **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
   pourquoi ce cube et ce plateau, comment il saisit, ce que montre la caméra de pince, le contrôle final)
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
@@ -91,7 +99,7 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
 - caméras du dessus, de la pince et de profondeur en direct ; état du bras dans le panneau de statistiques.
 
 Contrat (`clawbot/server.py`) : `POST /run` renvoie un flux NDJSON, une ligne
-`{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` (avec `ui: {cameras, show}`
+`{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` (avec `ui: {cameras?, stats?, feeds?: {names, show}}`
 pour une commande d'affichage) ; `GET /robot-state`, `GET /camera/{top|gripper}` et `GET /depth-preview` relaient la
 sandbox (pas d'en-têtes CORS). **Les relais sont partagés** : chaque ressource est lue au plus une fois par seconde
 par le serveur et la même copie est servie à tous les clients connectés, quel que soit leur nombre. Les missions du

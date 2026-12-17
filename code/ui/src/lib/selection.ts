@@ -7,20 +7,16 @@ export type SelectionMode = "manual" | "bypass";
 /** Manual Selection is the default: the agent asks which object when several match, as before. */
 export const DEFAULT_SELECTION_MODE: SelectionMode = "manual";
 
-export const SELECTION_MODES: { id: SelectionMode; label: string; sub: string; help: string }[] = [
+export const SELECTION_MODES: { id: SelectionMode; label: string; help: string }[] = [
   {
     id: "manual",
     label: "Manual Selection",
-    sub: "sélection manuelle",
-    help: "Si plusieurs objets correspondent, l'agent vous demande lequel avant d'agir.",
+    help: "Si plusieurs objets correspondent, l'agent vous demande lequel utiliser.",
   },
   {
     id: "bypass",
     label: "Bypass All",
-    sub: "choix automatique",
-    help:
-      "Si plusieurs objets correspondent, l'agent choisit lui-même : objet non encore posé, désigné plus tôt, " +
-      "puis le plus proche de la pince. Il demande encore si rien ne permet de trancher sûrement.",
+    help: "L'agent choisit lui-même l'objet le plus pertinent et ne demande que s'il ne peut pas trancher sûrement.",
   },
 ];
 

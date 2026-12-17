@@ -142,23 +142,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   border-color: var(--accent);
 }
 
-/* ---------- scenario loader ---------- */
-
-.scenario { display: flex; align-items: center; gap: var(--sp-1); }
-.scenario select,
-.scenario__load {
-  padding: var(--sp-1) var(--sp-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--fs-caption);
-}
-.scenario__load { cursor: pointer; color: var(--muted); background: transparent; }
-.scenario__load:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
-.scenario__load:disabled { opacity: 0.5; cursor: default; }
-.scenario select:focus { outline: none; border-color: var(--accent); }
-
 .iconbtn {
   display: inline-flex;
   align-items: center;
@@ -457,6 +440,14 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .section__grow { flex: 1; }
 
 /* ---------- cameras: equal tiles, fixed order ---------- */
+
+.cams__empty {
+  margin: auto;
+  max-width: 28ch;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
 
 .cams {
   display: grid;
@@ -776,10 +767,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 }
 
 @media (max-width: 640px) {
-  /* scenario loader on its own row: the sandbox address keeps its width */
-  .topbar { flex-wrap: wrap; height: auto; min-height: var(--header-h); padding-block: var(--sp-2); row-gap: var(--sp-2); }
-  .scenario { order: 1; width: 100%; }
-  .scenario select { flex: 1; }
   .address { flex: 1; min-width: 0; }
   .address input { width: 100%; max-width: none; }
   .statusline span:last-child { display: none; }

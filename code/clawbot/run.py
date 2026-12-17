@@ -10,8 +10,9 @@ import cv2
 
 from .api import APIError, RobotAPI
 from .calibration import Calibration
-from .challenges import CHALLENGES
-from .challenges.manipulation import Ambiguity, describe_goal, describe_scene, select
+from . import challenges
+from .challenges import tri
+from .challenges.manipulation import Ambiguity, describe_scene, select
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
@@ -36,9 +37,9 @@ class Context:
             self.oreus = RobotAPI(cfg.oreus_url, log_path=run_dir / "api.jsonl", timeout=60.0, retries=1, net_patience=0)
             self.oreus.http.headers["Authorization"] = f"Bearer {cfg.oreus_api_key}"
 
-    def understand(self, challenge, consigne: str) -> dict:
+    def understand(self, consigne: str) -> dict:
         """Consigne -> objectif : agent Oreus si configuré (réponse validée), sinon analyse par règles."""
-        if self.oreus and hasattr(challenge, "from_llm"):
+        if self.oreus:
             self.think("Je confie la lecture de la consigne à l'agent Oreus, qui la traduit en objectif structuré.")
             try:
                 r = self.oreus._call("POST", "/chat/completions", {
@@ -47,13 +48,13 @@ class Context:
                 text = r["choices"][0]["message"]["content"].strip()
                 answer = json.loads(text.removeprefix("```json").removeprefix("```").removesuffix("```"))
                 self.log("compréhension", f"agent Oreus : {answer}")
-                return challenge.from_llm(answer)
+                return challenges.from_llm(answer)
             except Ambiguity:
                 raise
             except Exception as e:  # réseau, quota, JSON invalide, valeur inconnue : on ne bloque pas le robot
                 self.log("compréhension", f"agent Oreus inutilisable ({str(e)[:200]}) : analyse par règles")
                 self.think("L'agent Oreus n'a pas donné de réponse exploitable : je lis la consigne par mots-clés.")
-        return challenge.parse(consigne)
+        return challenges.parse(consigne)
 
     def log(self, kind: str, msg: str, **extra) -> None:
         e = {"t": round(time.time(), 2), "kind": kind, "msg": msg, **extra}
@@ -118,6 +119,8 @@ class Context:
 
 def evaluate(attendu: dict, initial: dict, final: dict) -> dict:
     """Compare la scène finale au point évalué du scénario, indépendamment de ce que l'agent a compris."""
+    if "rules" in attendu:  # tri multi-objets
+        return tri.evaluate(attendu, initial, final)
     try:
         tray = select(initial["trays"], attendu["tray"], "plateau")
     except Ambiguity as e:
@@ -156,7 +159,6 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     Sans consigne, se contente de charger et d'observer la scène (bouton « Charger » de l'interface).
     """
     sc = SCENARIOS.get(sid)
-    challenge = CHALLENGES[sc["challenge"] if sc else "manipulation"]
     run_dir = Path(cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-{sid or 'scene'}-seed{seed}"
     ctx = Context(cfg, run_dir, on_event)
     report = {"scenario": sid, "seed": seed, "consigne": consigne, "dossier": str(run_dir)}
@@ -171,11 +173,11 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
         if consigne is None:
             report.update(ok=True, scene=describe_scene(initial))
         else:
-            goal = ctx.understand(challenge, consigne)
+            goal = ctx.understand(consigne)
             ctx.log("compréhension", f"objectif : {goal}")
-            ctx.think(f"J'ai compris l'objectif : {describe_goal(goal)}.")
-            result = challenge.solve(ctx, goal, initial)
-            report["agent"] = {k: v for k, v in result.items() if k in ("ok", "cause")}
+            ctx.think(f"J'ai compris l'objectif : {challenges.describe_goal(goal)}.")
+            result = challenges.solve(ctx, goal, initial)
+            report["agent"] = {k: v for k, v in result.items() if k in ("ok", "cause", "moved")}
             if sc and consigne == sc["consigne"]:
                 ctx.park()
                 final = ctx.observe("contrôle final")
@@ -204,7 +206,11 @@ def to_markdown(r: dict) -> str:
     v = r.get("verification", {})
     lines = [f"# {r['scenario'] or 'Mission'} (seed {r['seed']}) : {'RÉUSSI' if r['ok'] else 'ÉCHOUÉ'}", "",
              f"- Consigne : {r['consigne']}", f"- Durée : {r['duree_s']} s"]
-    if v:
+    if "cubes_attendus" in v:  # tri multi-objets
+        lines += [f"- Cubes à ranger : {v['cubes_attendus']}, déplacés par l'agent : {r.get('agent', {}).get('moved', 'n/a')}",
+                  f"- Manquants : {'; '.join(v['manquants']) or 'aucun'}",
+                  f"- Sans plateau possible : {', '.join(v['sans_plateau']) or 'aucun'}"]
+    elif v:
         lines += [f"- Plateau attendu : {v.get('plateau_attendu')}, cube attendu : {v.get('cube_attendu')}",
                   f"- Écart centre cube / centre plateau : {v.get('ecart_centre_plateau_m', 'n/a')} m",
                   f"- Autres cubes déplacés : {v.get('autres_cubes_deplaces') or 'aucun'}"]

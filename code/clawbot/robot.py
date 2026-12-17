@@ -27,6 +27,7 @@ class Robot:
         self.settle_timeout = settle_timeout
         self.log = log
         self.joints_known: dict | None = None
+        self._last_plan: dict | None = None
         self.state_ok = True
         self.kin = Kinematics(api)
 
@@ -94,11 +95,14 @@ class Robot:
         """Articulations qui mettent la pointe en (x, y, z), pince verticale si possible. Ne bouge pas.
 
         Rend aussi la matrice d'orientation de la pointe (axe x local = sens d'ouverture des mâchoires)."""
-        seeds = [s for s in (seed_for(x, y), self.joints_known,
+        # la dernière solution d'abord : les cibles successives (au-dessus, saisie, dépôt) sont proches
+        seeds = [s for s in (self._last_plan, seed_for(x, y), self.joints_known,
                              {**seed_for(x, y), "shoulder_lift": -30.0, "elbow_flex": 60.0},
                              # bras replié : seul départ qui converge pour les points proches de la base
                              {**seed_for(x, y), "shoulder_lift": -60.0, "elbow_flex": 70.0, "wrist_flex": 60.0}) if s]
         q, err = solve(self.kin, (x, y, z), seeds, yaw)
+        if err <= tol:
+            self._last_plan = q
         if err > tol:
             raise MotionError(f"point ({x:.3f}, {y:.3f}, {z:.3f}) hors d'atteinte (écart {err * 1000:.0f} mm)")
         return q, self.kin.frame(q)[1]

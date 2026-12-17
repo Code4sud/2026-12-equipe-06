@@ -27,6 +27,7 @@ def main() -> int:
     r.add_argument("--consigne")
     a = sub.add_parser("run-all")
     a.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
+    a.add_argument("--scenarios", nargs="+", choices=sorted(SCENARIOS), default=sorted(SCENARIOS))
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=int(os.environ.get("IQ_PORT", 8100)))
     s.add_argument("--host", default=os.environ.get("IQ_HOST", "127.0.0.1"),
@@ -49,16 +50,16 @@ def main() -> int:
         print(json.dumps(rep, ensure_ascii=False, indent=1))
         return 0 if rep["ok"] else 1
 
-    jobs = [(sid, seed) for sid in sorted(SCENARIOS) for seed in args.seeds]
+    jobs = [(sid, seed) for sid in args.scenarios for seed in args.seeds]
     reports = []
     for i, (sid, seed) in enumerate(jobs, 1):
         reports.append(run_scenario(cfg, sid, seed))
         print(f"PROGRESS {i}/{len(jobs)} {sid} seed {seed} {'OK' if reports[-1]['ok'] else 'ECHEC'}", flush=True)
-    lines = ["# Bilan Manipulation", "", "| Scénario | Seed | Résultat | Écart (m) | Cause |", "|---|---|---|---|---|"]
+    lines = ["# Bilan", "", "| Scénario | Seed | Résultat | Écart (m) ou cubes rangés | Cause |", "|---|---|---|---|---|"]
     for rep in reports:
         v = rep.get("verification", {})
         lines.append(f"| {rep['scenario']} | {rep['seed']} | {'réussi' if rep['ok'] else 'échoué'} | "
-                     f"{v.get('ecart_centre_plateau_m', '')} | {rep.get('cause', '')} |")
+                     f"{v.get('ecart_centre_plateau_m', rep.get('agent', {}).get('moved', ''))} | {rep.get('cause', '')} |")
     ok = sum(r["ok"] for r in reports)
     lines += ["", f"**{ok}/{len(reports)} réussis**"]
     out = Path(cfg.runs_dir) / "bilan.md"

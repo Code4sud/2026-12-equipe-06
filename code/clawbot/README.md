@@ -1,7 +1,7 @@
-# ClawBot — défi 1 « Manipulation »
+# ClawBot — défis 1 « Manipulation » et 2 « Compréhension »
 
 Agent qui pilote le bras SO-101 de la sandbox IQ.Robotics par son API HTTP (uniquement les endpoints de la spec
-OpenAPI) et résout les scénarios S1 et S2 en suivant le plan du PDF : **comprendre → percevoir → planifier → agir → vérifier**.
+OpenAPI) et résout les scénarios S1 et S2 (pick & place) puis S3 et S4 (tri multi-objets) en suivant le plan du PDF : **comprendre → percevoir → planifier → agir → vérifier**.
 
 ## Installation
 
@@ -37,7 +37,9 @@ python -m clawbot calibrate                 # une fois : calibration auto camér
 python -m clawbot run S1                    # un scénario (seed aléatoire)
 python -m clawbot run S2 --seed 3           # seed fixée
 python -m clawbot run S1 --consigne "Dépose le cube rouge sur le plateau bleu."
-python -m clawbot run-all --seeds 1 2 3     # tous les scénarios Manipulation, bilan dans runs/bilan.md
+python -m clawbot run S3 --consigne "Trie les boîtes par couleur."
+python -m clawbot run-all --seeds 1 2 3     # tous les scénarios (S1 à S4), bilan dans runs/bilan.md
+python -m clawbot run-all --scenarios S3 S4 --seeds 1 2
 python -m clawbot serve                     # interface ClawBot sur http://127.0.0.1:8100
 python -m pytest tests/test_clawbot.py -q   # tests hors ligne
 ```
@@ -47,18 +49,25 @@ python -m pytest tests/test_clawbot.py -q   # tests hors ligne
 `python -m clawbot serve` sert l'interface construite dans `code/ui/dist` et la relie à l'agent :
 
 - l'adresse de la sandbox est préremplie depuis la configuration ;
-- **Charger** (re)charge le scénario choisi (S1, S2), ce qui remet sa scène à l'état initial, puis décrit la scène vue ;
-- une consigne tapée dans le chat est exécutée sur la scène présente (sans rechargement) ; les consignes
-  officielles sont proposées en suggestions ;
+- tout passe par le chat. **« Charge le scénario S3 »** (ou « passe au scénario 2 », « recharge la scène ») recharge
+  ce scénario, ce qui remet sa scène à l'état initial, puis décrit la scène vue ;
+- une consigne est exécutée sur la scène présente (sans rechargement) ; les consignes officielles et ces commandes
+  sont proposées en suggestions ;
+- **« Masque la caméra pince »**, « Affiche la caméra top », « Cache toutes les caméras » : l'agent affiche ou masque
+  les flux (choix gardé par le navigateur). Un flux masqué n'est plus demandé au serveur. Ces commandes sont
+  reconnues par mots-clés (`clawbot/commands.py`) avant toute mission et ne touchent pas au bras ;
 - **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
   pourquoi ce cube et ce plateau, comment il saisit, ce que montre la caméra de pince, le contrôle final)
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
 - si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ;
 - caméras du dessus, de la pince et de profondeur en direct ; état du bras dans le panneau de statistiques.
 
-Contrat (`clawbot/server.py`) : `POST /run` et `POST /scenario` renvoient un flux NDJSON, une ligne
-`{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` ; `GET /robot-state` et
-`GET /depth-preview` relaient la sandbox (pas d'en-têtes CORS). Une seule mission à la fois (409 sinon).
+Contrat (`clawbot/server.py`) : `POST /run` renvoie un flux NDJSON, une ligne
+`{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` (avec `ui: {cameras, show}`
+pour une commande d'affichage) ; `GET /robot-state`, `GET /camera/{top|gripper}` et `GET /depth-preview` relaient la
+sandbox (pas d'en-têtes CORS). **Les relais sont partagés** : chaque ressource est lue au plus une fois par seconde
+par le serveur et la même copie est servie à tous les clients connectés, quel que soit leur nombre. Une seule mission
+à la fois (409 sinon).
 Le raisonnement est aussi écrit dans `journal.jsonl` (catégorie `raisonnement`) et dans la console en ligne de commande.
 
 En développement : `cd ui; npm run dev` (Vite relaie vers le serveur sur le port 8100).
@@ -106,11 +115,11 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
 
 | Étape | Module | Endpoints |
 |---|---|---|
-| Comprendre | agent Oreus + `challenges/manipulation.py:from_llm` (validation), sinon `parse` (règles) | `app.oreus.ai/.../chat/completions` |
+| Comprendre | agent Oreus + `challenges/__init__.py:from_llm` (validation), sinon `parse` (règles) | `app.oreus.ai/.../chat/completions` |
 | Percevoir | `perception.py` + `calibration.py` | `/image/top/rgb`, `/image/top/depth` |
-| Planifier | `challenges/manipulation.py:solve` | — |
+| Planifier | `challenges/manipulation.py:solve` (un cube), `challenges/tri.py:solve` (tri) | — |
 | Agir | `robot.py`, `kinematics.py` | `/move/pose/manipulator`, `/move/joints/manipulator`, `/move/gripper`, `/kinematics/forward`, `/state/robot`, `/move/stop` |
-| Vérifier | `challenges/manipulation.py`, `run.py:evaluate` | `/image/gripper/rgb`, `/image/top/*` |
+| Vérifier | `challenges/*.py`, `run.py:evaluate`, `challenges/tri.py:evaluate` | `/image/gripper/rgb`, `/image/top/*` |
 | Préparer | `run.py:Context.prepare` | `/sandbox/scenario/{id}` |
 
 - **Détection** : cubes = couleur saturée, plateaux = même teinte pâle. Taille d'un cube = sa hauteur sur la carte de
@@ -127,8 +136,11 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
   La pointe de `/kinematics/forward` est le bout de la mâchoire fixe : la prise la décale d'un demi-côté de cube.
 - **Compréhension** : la consigne est envoyée à l'agent Oreus « ClawBot - Compréhension des consignes »
   (Mistral-Small-4, instructions dans [oreus_agent.md](oreus_agent.md)), qui rend un objectif JSON
-  (`{action, cube: {color, size, side}, tray: {...}}`) ou une question si la consigne est ambiguë. Synonymes et
-  tournures libres passent (« le gros cube doré dans le bac le plus à droite »). La réponse est validée : seules les
+  (`{action: place|take, cube: {color, size, side}, tray: {...}}`, ou `{action: sort, rules: [...]}` pour un tri) ou
+  une question si la consigne est ambiguë. Synonymes et tournures libres passent : plateforme, bac, plaque, support
+  pour plateau ; boîte, bloc, brique, pièce pour cube ; azur, doré, émeraude… pour les couleurs ; gros, mini pour les
+  tailles (« la grosse boîte dorée sur la plateforme de droite »). L'analyse par règles connaît les mêmes synonymes
+  (`manipulation.py:SYNONYMS`). La réponse est validée : seules les
   valeurs que la perception sait reconnaître sont acceptées. L'agent ne choisit ni objet ni mouvement : la sélection
   reste déterministe (`select`). Oreus injoignable ou réponse invalide : analyse par règles, signalée dans le journal.
 - **Préparation** : avant chaque scénario, on le recharge (`/sandbox/scenario/{id}`), ce qui remet sa scène à l'état
@@ -138,8 +150,16 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
   n'est pas replié cube en main) ; en cas d'échec, nouvelle perception et nouvel essai (3 au plus). Après le dépôt, le
   cube doit être dans le plateau.
   Le rapport compare la scène finale au « point évalué » du scénario (`scenarios.py`), indépendamment de l'agent.
-- **Ajouter un défi** : un module dans `challenges/` avec `parse(consigne)` et `solve(ctx, goal, scene)`, enregistré dans
-  `challenges/__init__.py`, et ses scénarios dans `scenarios.py`.
+- **Tri multi-objets** (`challenges/tri.py`) : l'objectif est une liste de règles `{cube: critères, tray: critères}` ;
+  `tray: {color: "same"}` = plateau de la couleur du cube. Chaque cube suit la première règle qui le désigne (une
+  exception se place avant la règle générale) ; un cube qu'aucune règle ne vise ne bouge pas, un cube sans plateau
+  possible (pas de plateau vert) est laissé et signalé. Plan : le cube le plus proche du bras d'abord. Un plateau
+  (11 cm) qui recevra plusieurs cubes est rempli par les coins, l'emplacement choisi étant le plus éloigné des cubes
+  déjà posés. La pince ne s'ouvre au lâcher que de 15° au-delà de l'angle de prise, pour ne pas bousculer les
+  voisins. Après chaque dépôt, nouvelle perception et nouveau calcul de ce qui reste à ranger : un cube bousculé est
+  repris. Un cube impossible à saisir est mis de côté, les autres sont rangés quand même.
+- **Ajouter un défi** : un module dans `challenges/` avec `parse`, `from_llm`, `describe_goal` et `solve`, enregistré
+  dans `challenges/__init__.py` (`ACTIONS`), et ses scénarios dans `scenarios.py`.
 
 ## Anomalies de la sandbox (à remonter aux organisateurs)
 

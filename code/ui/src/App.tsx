@@ -5,12 +5,24 @@ import { CameraModal, type CameraTarget } from "./components/CameraModal";
 import { ChatPanel } from "./components/ChatPanel";
 import { StatsPanel } from "./components/StatsPanel";
 import { summarizeCompute } from "./lib/telemetry";
-import type { ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
+import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 
 type Theme = "light" | "dark";
 
 const THEME_KEY = "clawbot:theme";
 const URL_KEY = "clawbot:robot";
+const CAMS_KEY = "clawbot:cameras";
+const ALL_CAMS: CameraId[] = ["top", "gripper", "depth"];
+
+function initialCameras(): CameraId[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CAMS_KEY) ?? "null");
+    if (Array.isArray(saved)) return ALL_CAMS.filter((c) => saved.includes(c));
+  } catch {
+    /* corrupted value: fall back to every camera */
+  }
+  return ALL_CAMS;
+}
 
 let nextMessageId = 1;
 
@@ -41,7 +53,8 @@ export default function App() {
   const [statsOpen, setStatsOpen] = useState(false);
   const [camera, setCamera] = useState<CameraTarget | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
-  const [scenario, setScenario] = useState("");
+  // visible camera feeds, toggled by asking the agent ("Masque la caméra pince"); a hidden feed is not fetched
+  const [cameras, setCameras] = useState<CameraId[]>(initialCameras);
 
   // the agent server knows its sandbox address and the loadable scenarios
   useEffect(() => {
@@ -49,7 +62,6 @@ export default function App() {
       .then((r) => r.json())
       .then((h: { robot_url?: string; scenarios?: Scenario[] }) => {
         setScenarios(h.scenarios ?? []);
-        setScenario((cur) => cur || h.scenarios?.[0]?.id || "");
         if (h.robot_url) {
           setRobotUrl((cur) => cur || (h.robot_url as string));
           setInputUrl((cur) => cur || (h.robot_url as string));
@@ -62,6 +74,10 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(CAMS_KEY, JSON.stringify(cameras));
+  }, [cameras]);
 
   // remembers the last robot URL typed by the operator
   useEffect(() => {
@@ -176,6 +192,11 @@ export default function App() {
       }
       if (!result) throw new Error("flux interrompu avant la fin de la mission");
       const final = result;
+      const ui = final.ui;
+      if (ui) {
+        const named = ui.cameras.includes("all") ? ALL_CAMS : (ui.cameras as CameraId[]);
+        setCameras((cur) => ALL_CAMS.filter((c) => (named.includes(c) ? ui.show : cur.includes(c))));
+      }
       patch((m) => ({
         ...m,
         live: false,
@@ -197,13 +218,19 @@ export default function App() {
     [robotUrl, stream],
   );
 
-  const loadScenario = useCallback(
-    (scenario: string) => {
-      setMessages((prev) => [...prev, { id: nextMessageId++, role: "user", text: `Charger le scénario ${scenario}` }]);
-      return stream("/scenario", { scenario, robot_url: robotUrl });
-    },
-    [robotUrl, stream],
-  );
+  // examples: each scenario's instruction, plus the agent's own commands (load a scenario, toggle a camera)
+  const suggestions = useMemo(() => {
+    const list = scenarios.map((s) => s.consigne);
+    if (scenarios.length) list.splice(1, 0, `Charge le scénario ${scenarios[0].id}`);
+    list.push(cameras.includes("gripper") ? "Masque la caméra pince" : "Affiche la caméra pince");
+    return list;
+  }, [scenarios, cameras]);
+
+  const feeds: Record<CameraId, { title: string; subtitle: string; src: string; grip?: boolean }> = {
+    top: { title: "Dessus", subtitle: "vue de dessus · couleur", src: `/camera/top?robot_url=${encodeURIComponent(robotUrl)}` },
+    gripper: { title: "Pince", subtitle: "vue de la pince · couleur", src: `/camera/gripper?robot_url=${encodeURIComponent(robotUrl)}`, grip: true },
+    depth: { title: "Profondeur", subtitle: "carte de profondeur · palette viridis", src: `/depth-preview?robot_url=${encodeURIComponent(robotUrl)}` },
+  };
 
   function applyRobotUrl() {
     setRobotUrl(inputUrl.trim().replace(/\/$/, ""));
@@ -231,31 +258,6 @@ export default function App() {
             spellCheck={false}
           />
         </label>
-
-        {scenarios.length > 0 && (
-          <span className="scenario">
-            <select
-              value={scenario}
-              onChange={(e) => setScenario(e.target.value)}
-              aria-label="Scénario de la sandbox"
-              title={scenarios.find((s) => s.id === scenario)?.consigne}
-            >
-              {scenarios.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.id}
-                </option>
-              ))}
-            </select>
-            <button
-              className="scenario__load"
-              onClick={() => loadScenario(scenario)}
-              disabled={busy || !connected || !scenario}
-              title="Recharge ce scénario : la scène revient à son état initial"
-            >
-              Charger
-            </button>
-          </span>
-        )}
 
         <span className="statusline">
           <span className={`dot ${connected ? "dot--ok" : "dot--bad"}`} />
@@ -287,7 +289,7 @@ export default function App() {
           busy={busy}
           online={connected}
           onSend={send}
-          suggestions={scenarios.map((s) => s.consigne)}
+          suggestions={suggestions}
         />
 
         <aside className={`side ${statsOpen ? "side--stats" : ""}`}>
@@ -319,45 +321,22 @@ export default function App() {
 
             <div className="side__cams">
               <div className="cams">
-                <CameraFeed
-                  title="Dessus"
-                  src={`/camera/top?robot_url=${encodeURIComponent(robotUrl)}`}
-                  online={connected}
-                  main
-                  onOpen={() =>
-                    setCamera({
-                      title: "Dessus",
-                      subtitle: "vue de dessus · couleur",
-                      src: `/camera/top?robot_url=${encodeURIComponent(robotUrl)}`,
-                    })
-                  }
-                />
-                <CameraFeed
-                  title="Pince"
-                  src={`/camera/gripper?robot_url=${encodeURIComponent(robotUrl)}`}
-                  grip
-                  online={connected}
-                  onOpen={() =>
-                    setCamera({
-                      title: "Pince",
-                      subtitle: "vue de la pince · couleur",
-                      src: `/camera/gripper?robot_url=${encodeURIComponent(robotUrl)}`,
-                      grip: true,
-                    })
-                  }
-                />
-                <CameraFeed
-                  title="Profondeur"
-                  src={`/depth-preview?robot_url=${encodeURIComponent(robotUrl)}`}
-                  online={connected}
-                  onOpen={() =>
-                    setCamera({
-                      title: "Profondeur",
-                      subtitle: "carte de profondeur · palette viridis",
-                      src: `/depth-preview?robot_url=${encodeURIComponent(robotUrl)}`,
-                    })
-                  }
-                />
+                {cameras.length === 0 && (
+                  <p className="cams__empty">
+                    Caméras masquées. Demandez à l'agent « Affiche la caméra top » pour en rouvrir une.
+                  </p>
+                )}
+                {cameras.map((id, i) => (
+                  <CameraFeed
+                    key={id}
+                    title={feeds[id].title}
+                    src={feeds[id].src}
+                    grip={feeds[id].grip}
+                    main={i === 0}
+                    online={connected}
+                    onOpen={() => setCamera(feeds[id])}
+                  />
+                ))}
               </div>
             </div>
           </div>

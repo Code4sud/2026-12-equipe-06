@@ -145,7 +145,7 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     from fastapi import HTTPException
     import clawbot.run as run_mod
     from clawbot.config import Config
-    from clawbot.server import RunRequest, ScenarioRequest, create_app
+    from clawbot.server import RunRequest, create_app
 
     def fake_mission(cfg, consigne, sid=None, seed=None, on_event=None):
         on_event({"t": 1.0, "kind": "raisonnement", "msg": "Je replie le bras."})
@@ -164,7 +164,12 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     assert lines[1]["entry"]["detail"] == "APIError: coupure"  # seule la dernière ligne de la trace
     assert lines[2]["ok"] and "1.2 cm" in lines[2]["verification"]
     with pytest.raises(HTTPException):
-        route["/scenario"](ScenarioRequest(scenario="S9"))
+        route["/run"](RunRequest(instruction="x", scenario="S9"))
+    # commandes : caméra sans mission, scénario = chargement sans consigne
+    lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Masque la caméra pince")))).splitlines()]
+    assert lines[-1]["ui"] == {"cameras": ["gripper"], "show": False} and lines[-1]["ok"]
+    lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Charge le scénario S3")))).splitlines()]
+    assert "Scénario S3 chargé" in lines[-1]["verification"]
     with pytest.raises(HTTPException):  # les relais n'acceptent qu'une adresse http(s)
         route["/camera/{name}"]("top", "file:///etc/passwd")
     with pytest.raises(HTTPException):
@@ -193,3 +198,121 @@ def test_move_rejected_by_transient_500_is_resent(monkeypatch):
     monkeypatch.setattr(rb, "wait_settled", lambda: None)
     rb.joints(**{j: 1.0 for j in JOINTS})
     assert calls["n"] == 4
+
+
+# ---------------------------------------------------------------- v2 : synonymes et tri multi-objets
+
+def test_synonyms_map_to_known_words():
+    from clawbot.challenges import parse as parse_any
+    assert parse_any("Pose la grosse boîte azur sur la plateforme de droite") == {
+        "action": "place", "cube": {"size": "grand", "color": "bleu"}, "tray": {"side": "droite"}}
+    assert parse_any("Mets le bloc doré dans le bac bleu") == {
+        "action": "place", "cube": {"color": "jaune"}, "tray": {"color": "bleu"}}
+
+
+def test_sort_instructions_and_variants():
+    from clawbot.challenges import parse as parse_any
+    by_color = [{"cube": {}, "tray": {"color": "same"}}]
+    for t in ("Range tous les cubes sur les plateaux de même couleur.", "Range les cubes selon leur couleur.",
+              "Trie les boîtes par couleur", "Mets chaque bloc sur la plateforme de sa couleur"):
+        assert parse_any(t) == {"action": "sort", "rules": by_color}, t
+    s4 = {"action": "sort", "rules": [{"cube": {"size": "grand"}, "tray": {"color": "rouge"}},
+                                      {"cube": {"size": "petit"}, "tray": {"color": "bleu"}}]}
+    assert parse_any("Mets les grands cubes sur le plateau rouge et les petits sur le bleu.") == s4
+    assert parse_any("Mets les grosses boîtes dans le bac rouge et les mini dans la plateforme bleue") == s4
+    assert parse_any("Range les petites boîtes selon leur couleur")["rules"] == [{"cube": {"size": "petit"}, "tray": {"color": "same"}}]
+    assert parse_any("Dépose le cube bleu sur le plateau bleu.")["action"] == "place"  # un seul cube : manipulation
+    with pytest.raises(Ambiguity):
+        parse_any("Range les cubes")
+
+
+def _scube(color, size, x, y, u):
+    return {"kind": "cube", "id": f"cube-{color}-{u}", "color": color, "size": size, "xyz": [x, y, 0.02], "px": [u, 0]}
+
+
+def _stray(color, x, y, u):
+    h = 0.055
+    return {"kind": "tray", "id": f"plateau-{color}-{u}", "color": color, "xyz": [x, y, 0.005], "px": [u, 0], "angle_deg": 0,
+            "corners_xy": [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]]}
+
+
+def test_sort_assign_evaluate_and_slots():
+    from clawbot.challenges import tri
+    trays = [_stray("bleu", 0.10, 0.26, 100), _stray("rouge", 0.24, 0.10, 300), _stray("jaune", 0.24, -0.11, 500)]
+    cubes = [_scube("bleu", "petit", 0.20, 0.0, 200), _scube("rouge", "grand", 0.15, -0.05, 250),
+             _scube("vert", "petit", 0.18, 0.05, 260), _scube("jaune", "petit", 0.24, -0.11, 500)]  # jaune déjà rangé
+    scene = {"cubes": cubes, "trays": trays}
+    rules = [{"cube": {}, "tray": {"color": "same"}}]
+    todo, left = tri.assign(scene, rules)
+    assert sorted((c["color"], t["color"]) for c, t in todo) == [("bleu", "bleu"), ("rouge", "rouge")]
+    assert [c["color"] for c, _ in left] == ["vert"]  # pas de plateau vert
+    # première règle satisfaite : l'exception passe avant la règle générale
+    todo, _ = tri.assign(scene, [{"cube": {"color": "bleu"}, "tray": {"color": "jaune"}}] + rules)
+    assert ("bleu", "jaune") in [(c["color"], t["color"]) for c, t in todo]
+
+    final = {"trays": trays, "cubes": [_scube("bleu", "petit", 0.08, 0.24, 90), _scube("rouge", "grand", 0.24, 0.10, 300),
+                                       cubes[2], cubes[3]]}
+    assert tri.evaluate({"rules": rules}, scene, final)["ok"]
+    assert not tri.evaluate({"rules": rules}, scene, {"trays": trays, "cubes": cubes})["ok"]
+
+    # emplacements : dans le plateau, avec la marge au bord, loin du cube déjà posé
+    slots = tri.tray_slots(trays[0])
+    assert len(slots) == 5 and all(tri.point_in_tray(s, trays[0], margin=-0.02) for s in slots)
+    first = tri.choose_slot(trays[0], [], expected=2)
+    occupant = {"xyz": [first[0], first[1], 0.02]}
+    second = tri.choose_slot(trays[0], [occupant], expected=2)
+    assert ((second[0] - first[0]) ** 2 + (second[1] - first[1]) ** 2) ** 0.5 > 0.06
+
+
+def test_from_llm_sort_rules():
+    from clawbot.challenges import from_llm as from_any
+    assert from_any({"action": "sort", "rules": [{"cube": {"size": "grand", "color": None}, "tray": {"color": "rouge"}}]}) == \
+        {"action": "sort", "rules": [{"cube": {"size": "grand"}, "tray": {"color": "rouge"}}]}
+    assert from_any({"action": "sort", "rules": [{"cube": {}, "tray": {"color": "same"}}]})["rules"][0]["tray"] == {"color": "same"}
+    for bad in ({"action": "sort", "rules": []}, {"action": "sort", "rules": [{"cube": {"color": "violet"}, "tray": {"color": "same"}}]},
+                {"action": "sort", "rules": [{"cube": {}, "tray": {"size": "grand"}}]}, {"action": "dance"}):
+        with pytest.raises(ValueError):
+            from_any(bad)
+    with pytest.raises(Ambiguity):
+        from_any({"question": "Par couleur ou par taille ?"})
+
+
+def test_relay_fetches_once_for_many_clients(monkeypatch):
+    import threading
+    from clawbot import server
+
+    calls = []
+
+    class R:
+        content, headers = b"png", {"content-type": "image/png"}
+
+        def raise_for_status(self):
+            pass
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        import time as _t
+        _t.sleep(0.05)
+        return R()
+    monkeypatch.setattr(server.requests, "get", fake_get)
+    relay = server.Relay(max_age=5)
+    out = []
+    threads = [threading.Thread(target=lambda: out.append(relay.get("http://sb/image/top/rgb").body)) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert out == [b"png"] * 8 and len(calls) == 1  # 8 clients simultanés, une seule lecture de la sandbox
+
+
+def test_agent_commands():
+    from clawbot.commands import parse
+    sc = ["S1", "S2", "S3", "S4"]
+    assert parse("Charge le scénario S3", sc) == {"cmd": "scenario", "id": "S3"}
+    assert parse("Passe au scénario 2", sc) == {"cmd": "scenario", "id": "S2"}
+    assert parse("Recharge le scénario", sc, current="S1") == {"cmd": "scenario", "id": "S1"}
+    assert parse("Charge le scénario 9", sc)["cmd"] == "question"
+    assert parse("Affiche la caméra top", sc) == {"cmd": "camera", "cameras": ["top"], "show": True}
+    assert parse("Cache le flux de profondeur", sc) == {"cmd": "camera", "cameras": ["depth"], "show": False}
+    assert parse("Masque toutes les caméras", sc) == {"cmd": "camera", "cameras": ["all"], "show": False}
+    for mission in ("Dépose le cube bleu sur le plateau bleu.", "Range les cubes selon leur couleur.",
+                    "Mets les grands cubes sur le plateau rouge et les petits sur le bleu."):
+        assert parse(mission, sc) is None

@@ -21,9 +21,35 @@ class Ambiguity(Exception):
     """La consigne désigne plusieurs objets, ou aucun : on demande au lieu d'agir."""
 
 
+class NotFound(Ambiguity):
+    """Aucun objet de la scène ne correspond (distinct de « plusieurs objets correspondent »)."""
+
+
+# synonymes ramenés au vocabulaire de la perception (texte sans accents, en minuscules)
+SYNONYMS = [
+    (r"plate-?formes?|bacs?|plaques?|zones?|supports?|socles?|tablettes?|paniers?|receptacles?", "plateau"),
+    (r"boites?|blocs?|briques?|pieces?|caisses?|cubes?", "cube"),
+    (r"azur|marine|cyan|ciel|bleue?s?", "bleu"),
+    (r"ecarlates?|bordeaux|carmin|vermillon|cerises?|rouges?", "rouge"),
+    (r"dore(e|es|s)?|citron|moutarde|jaunes?", "jaune"),
+    (r"emeraudes?|kaki|olives?|menthe|sapin|vert(e|es|s)?", "vert"),
+    (r"gros(se|ses)?|large(s)?|enormes?|grand(e|es|s)?", "grand"),
+    (r"mini|minuscules?|petit(e|es|s)?", "petit"),
+    (r"teintes?|coloris|couleurs", "couleur"),
+]
+
+
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFD", s.lower())
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
+
+
+def canon(text: str) -> str:
+    """« Pose la grosse boîte azur sur la plateforme » -> « pose la grand cube bleu sur la plateau »."""
+    t = _norm(text)
+    for pattern, word in SYNONYMS:
+        t = re.sub(rf"\b(?:{pattern})\b", word, t)
+    return t
 
 
 def _spec(text: str) -> dict:
@@ -44,7 +70,7 @@ def _spec(text: str) -> dict:
 
 
 def parse(instruction: str) -> dict:
-    t = _norm(instruction)
+    t = canon(instruction)
     m = re.search(r"\b(sur|dans)\b", t)
     cube_txt, tray_txt = (t[:m.start()], t[m.end():]) if m else (t, "")
     if "cube" not in cube_txt:
@@ -94,7 +120,7 @@ def select(objs: list[dict], spec: dict, what: str) -> dict:
             raise Ambiguity(f"pas de {what} au milieu parmi {len(cands)}")
         cands = [cands[len(cands) // 2]]
     if not cands:
-        raise Ambiguity(f"aucun {what} ne correspond à {spec} dans la scène")
+        raise NotFound(f"aucun {what} ne correspond à {spec} dans la scène")
     if len(cands) > 1:
         raise Ambiguity(f"{len(cands)} {what}s correspondent à {spec} : lequel ? ({', '.join(o['id'] for o in cands)})")
     return cands[0]
@@ -171,16 +197,9 @@ def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
     return q
 
 
-def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
-    """Comprendre -> percevoir -> planifier -> agir -> vérifier, avec reprise sur échec de saisie."""
+def pick(ctx, cube: dict, max_attempts: int = 3) -> tuple[dict | None, float | None, str | None]:
+    """Saisit le cube, contrôle par la caméra de pince, reprend sur échec. Rend (cube tenu, angle de pince, cause)."""
     cfg, rb = ctx.cfg, ctx.robot
-    cube = select(scene["cubes"], goal["cube"], "cube")
-    tray = select(scene["trays"], goal["tray"], "plateau") if goal["action"] == "place" else None
-    ctx.log("décision", f"cube visé : {cube['id']} en {cube['xyz']}" + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))
-    ctx.think(explain_choice(scene["cubes"], goal["cube"], "cube", cube))
-    if tray:
-        ctx.think(explain_choice(scene["trays"], goal["tray"], "plateau", tray))
-
     side = cfg.cube_large if cube["size"] == "grand" else cfg.cube_small
     for attempt in range(1, max_attempts + 1):
         x, y, z_top = cube["xyz"]
@@ -206,7 +225,7 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
             ctx.log("vérification", "saisie réussie : le cube est entre les mâchoires")
             ctx.think(f"La caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en faut "
                       f"plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens le cube.")
-            break
+            return cube, angle, None
         ctx.log("vérification", "saisie ratée : nouvelle perception de la scène")
         ctx.think(("La pince s'est refermée complètement : je n'ai rien attrapé." if empty else
                    f"Je ne vois que {frac:.0%} de {cube['color']} entre les mâchoires : le cube n'est pas pris.")
@@ -217,29 +236,52 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
         moved = find_same(after, cube, max_dist=0.10)
         if moved is None:
             ctx.think("Je ne retrouve plus le cube à moins de 10 cm de sa position : j'arrête plutôt que de deviner.")
-            return {"ok": False, "cause": "cube perdu de vue après une saisie ratée"}
+            return None, None, "cube perdu de vue après une saisie ratée"
         shift = ((moved["xyz"][0] - x) ** 2 + (moved["xyz"][1] - y) ** 2) ** 0.5
         ctx.think(f"Je retrouve le cube à {shift * 100:.1f} cm de sa position précédente : je recommence la saisie.")
         cube = moved
-    else:
-        return {"ok": False, "cause": f"saisie impossible après {max_attempts} essais"}
+    return None, None, f"saisie impossible après {max_attempts} essais"
 
+
+def drop(ctx, cube: dict, tray: dict, xy=None, release: float | None = None) -> None:
+    """Pose le cube tenu dans le plateau, en xy (centre du plateau par défaut), puis dégage le bras.
+
+    release : angle d'ouverture au lâcher ; une ouverture modérée évite de heurter les cubes voisins."""
+    cfg, rb = ctx.cfg, ctx.robot
+    side = cfg.cube_large if cube["size"] == "grand" else cfg.cube_small
+    tx, ty = xy if xy is not None else tray["xyz"][:2]
+    tz = tray["xyz"][2]
+    yaw = -tray["angle_deg"] % 90
+    q_drop = jaw_pose(rb, (tx, ty), tz + GRASP_HEIGHT + RELEASE_GAP, side, yaw)
+    q_above = jaw_pose(rb, (tx, ty), tz + side + APPROACH, side, yaw)
+    rb.go(q_above, "au-dessus du plateau :")
+    rb.go(q_drop, "dépôt :")
+    rb.gripper(cfg.gripper_open if release is None else release)
+    rb.go(q_above, "dégagement :")
+
+
+def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
+    """Comprendre -> percevoir -> planifier -> agir -> vérifier, avec reprise sur échec de saisie."""
+    cube = select(scene["cubes"], goal["cube"], "cube")
+    tray = select(scene["trays"], goal["tray"], "plateau") if goal["action"] == "place" else None
+    ctx.log("décision", f"cube visé : {cube['id']} en {cube['xyz']}" + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))
+    ctx.think(explain_choice(scene["cubes"], goal["cube"], "cube", cube))
+    if tray:
+        ctx.think(explain_choice(scene["trays"], goal["tray"], "plateau", tray))
+
+    cube, _, cause = pick(ctx, cube, max_attempts)
+    if cube is None:
+        return {"ok": False, "cause": cause}
     if goal["action"] == "take":
         ctx.think("La consigne demandait seulement de prendre le cube : c'est fait, je le garde en main.")
         return {"ok": True, "cube": cube}
 
-    tx, ty, tz = tray["xyz"]
-    yaw = -tray["angle_deg"] % 90
-    q_drop = jaw_pose(rb, (tx, ty), tz + GRASP_HEIGHT + RELEASE_GAP, side, yaw)
-    q_above = jaw_pose(rb, (tx, ty), tz + side + APPROACH, side, yaw)
     ctx.think(f"Je transporte le cube au-dessus de {tray['id']}, je le pose à {RELEASE_GAP * 1000:.0f} mm du fond "
               f"et j'ouvre la pince ; puis je replie le bras pour que la caméra du dessus voie le résultat.")
-    rb.go(q_above, "au-dessus du plateau :")
-    rb.go(q_drop, "dépôt :")
-    rb.gripper(cfg.gripper_open)
-    rb.go(q_above, "dégagement :")
+    drop(ctx, cube, tray)
     ctx.park()
     final = ctx.observe("scène finale")
+    tx, ty = tray["xyz"][:2]
     placed = [c for c in final["cubes"] if c["color"] == cube["color"] and c["size"] == cube["size"]
               and point_in_tray(c["xyz"], tray)]
     if placed:

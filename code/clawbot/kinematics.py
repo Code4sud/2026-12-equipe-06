@@ -29,10 +29,15 @@ def rpy_matrix(roll: float, pitch: float, yaw: float) -> np.ndarray:
 class Kinematics:
     def __init__(self, api: RobotAPI):
         self.api = api
+        self._cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
 
     def fk(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        r = self.api.forward(**dict(zip(JOINTS, map(float, q))))
-        return np.array([r["x"], r["y"], r["z"]]), rpy_matrix(r["roll"], r["pitch"], r["yaw"])
+        # /kinematics/forward est déterministe : les mêmes articulations ne repassent pas par le réseau
+        key = tuple(np.round(q, 3))
+        if key not in self._cache:
+            r = self.api.forward(**dict(zip(JOINTS, map(float, q))))
+            self._cache[key] = np.array([r["x"], r["y"], r["z"]]), rpy_matrix(r["roll"], r["pitch"], r["yaw"])
+        return self._cache[key]
 
     def _residual(self, q, target, w_down, yaw):
         p, R = self.fk(q)

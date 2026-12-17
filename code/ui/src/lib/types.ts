@@ -13,7 +13,11 @@ export interface RunResult {
   verification: string | null;
   log: LogEntry[];
   error?: string;
+  /** display command from the agent ("Masque la caméra pince"): which feeds, shown or hidden */
+  ui?: { cameras: (CameraId | "all")[]; show: boolean };
 }
+
+export type CameraId = "top" | "gripper" | "depth";
 
 /**
  * iQANTO sandbox state (GET /state/robot), reduced to what the UI shows.
@@ -48,7 +52,7 @@ export interface ChatMessage {
   live?: boolean;
 }
 
-/** One line of the NDJSON stream sent by POST /run and POST /scenario. */
+/** One line of the NDJSON stream sent by POST /run. */
 export type StreamLine = ({ type: "log"; entry: LogEntry }) | ({ type: "result" } & RunResult);
 
 /** Sandbox scenario the agent server can load (GET /health). */

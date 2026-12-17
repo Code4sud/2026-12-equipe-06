@@ -2,10 +2,12 @@
 
   GET  /health          -> {"status", "robot_url" par défaut, "scenarios"}
   POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?}  -> flux NDJSON
-  POST /scenario        {"scenario", "seed"?, "robot_url"?}                    -> flux NDJSON (charge la scène)
+                        l'instruction peut être une commande (commands.py) : « Charge le scénario S3 » charge la scène,
+                        « Masque la caméra pince » rend {"ui": {"cameras", "show"}} sans toucher au bras
   GET  /robot-state     -> relais de GET /state/robot (la sandbox n'envoie pas d'en-têtes CORS)
   GET  /depth-preview   -> carte de profondeur rendue lisible (PNG 8 bits)
   GET  /camera/{top|gripper} -> relais des caméras : le navigateur n'a pas à voir la sandbox (tailnet privé)
+Les relais lisent chaque ressource au plus une fois par seconde, quel que soit le nombre de clients (Relay).
   GET  /                -> l'interface construite par Vite (code/ui/dist)
 
 Flux NDJSON : une ligne {"type": "log", "entry": {ts, event, detail}} par étape du journal, dès qu'elle a lieu
@@ -18,6 +20,7 @@ import io
 import json
 import queue
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -30,6 +33,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel
 
+from . import commands
 from .config import Config
 from .scenarios import SCENARIOS
 
@@ -49,12 +53,6 @@ class RunRequest(BaseModel):
     seed: int | None = None
 
 
-class ScenarioRequest(BaseModel):
-    scenario: str
-    seed: int | None = None
-    robot_url: str | None = None
-
-
 def to_entry(e: dict) -> dict:
     detail = e["msg"]
     if e["kind"] == "erreur":  # trace Python : seule la dernière ligne parle à l'opérateur
@@ -70,6 +68,9 @@ def verdict(report: dict) -> str:
     if not report["ok"]:
         return f"Mission échouée : {report.get('cause')}."
     v = report.get("verification") or {}
+    moved = (report.get("agent") or {}).get("moved")
+    if moved is not None:
+        return f"Mission réussie : {moved} cube(s) rangé(s)."
     gap = v.get("ecart_centre_plateau_m")
     return "Mission réussie." + (f" Écart au centre du plateau : {gap * 100:.1f} cm." if gap is not None else "")
 
@@ -99,9 +100,51 @@ def sandbox(robot_url: str) -> str:
     return robot_url.rstrip("/")
 
 
+class Relay:
+    """Images et état de la sandbox, lus une fois par le serveur et servis à tous les clients connectés.
+
+    Une ressource n'est redemandée à la sandbox que si sa dernière copie a plus de max_age secondes ; les clients qui
+    arrivent pendant une lecture attendent celle-ci au lieu d'en lancer une autre."""
+
+    def __init__(self, max_age: float = 1.0):
+        self.max_age = max_age
+        self._guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+        self._cache: dict[str, tuple[float, int, bytes, str]] = {}
+
+    def get(self, url: str, render=None) -> Response:
+        with self._guard:
+            lock = self._locks.setdefault(url, threading.Lock())
+        with lock:
+            hit = self._cache.get(url)
+            if hit is None or time.time() - hit[0] > self.max_age:
+                try:
+                    r = requests.get(url, timeout=20)
+                    r.raise_for_status()
+                    body, ctype = (render(r.content), "image/png") if render else \
+                        (r.content, r.headers.get("content-type", "application/octet-stream"))
+                    hit = (time.time(), 200, body, ctype)
+                except Exception as e:  # l'erreur est mise en cache aussi : une sandbox en panne n'est pas martelée
+                    hit = (time.time(), 502, json.dumps({"error": str(e)}).encode(), "application/json")
+                self._cache[url] = hit
+        _, status, body, ctype = hit
+        return Response(body, status_code=status, media_type=ctype, headers={"Cache-Control": "no-store"})
+
+
 def create_app(cfg: Config) -> FastAPI:
     app = FastAPI(title="ClawBot")
     lock = threading.Lock()  # un seul bras : une mission à la fois
+    relay = Relay()
+    current = {"sid": None}  # dernier scénario chargé, pour « recharge le scénario »
+
+    def reply(text: str, ok: bool = True, question: str | None = None, ui: dict | None = None,
+              detail: str | None = None) -> StreamingResponse:
+        """Réponse immédiate, sans mission (commande de l'interface ou question) : même flux NDJSON qu'une mission."""
+        lines = [{"type": "log", "entry": {"ts": round(time.time(), 2), "event": "intent", "detail": detail or text}},
+                 {"type": "result", "ok": ok, "question": question, "verification": text, "steps": [], "log": [],
+                  **({"ui": ui} if ui else {})}]
+        return StreamingResponse((json.dumps(x, ensure_ascii=False) + "\n" for x in lines),
+                                 media_type="application/x-ndjson")
 
     def stream(robot_url: str | None, **mission) -> StreamingResponse:
         if not lock.acquire(blocking=False):
@@ -111,6 +154,8 @@ def create_app(cfg: Config) -> FastAPI:
 
         def job():
             from .run import run_mission
+            if mission.get("sid"):
+                current["sid"] = mission["sid"]
             try:
                 report = run_mission(run_cfg, on_event=lambda e: q.put({"type": "log", "entry": to_entry(e)}),
                                      **mission)
@@ -140,50 +185,33 @@ def create_app(cfg: Config) -> FastAPI:
     def run(req: RunRequest):
         if req.scenario and req.scenario not in SCENARIOS:
             raise HTTPException(404, "scénario inconnu")
-        return stream(req.robot_url, consigne=req.instruction, sid=req.scenario, seed=req.seed)
-
-    @app.post("/scenario")
-    def load(req: ScenarioRequest):
-        if req.scenario not in SCENARIOS:
-            raise HTTPException(404, "scénario inconnu")
-        return stream(req.robot_url, consigne=None, sid=req.scenario, seed=req.seed)
+        cmd = None if req.scenario else commands.parse(req.instruction, sorted(SCENARIOS), current["sid"])
+        if cmd is None:
+            return stream(req.robot_url, consigne=req.instruction, sid=req.scenario, seed=req.seed)
+        if cmd["cmd"] == "question":
+            return reply(cmd["text"], ok=False, question=cmd["text"])
+        if cmd["cmd"] == "camera":
+            names = {"top": "du dessus", "gripper": "de la pince", "depth": "de profondeur"}
+            which = "toutes les caméras" if cmd["cameras"] == ["all"] else \
+                " et ".join(f"la caméra {names[c]}" for c in cmd["cameras"])
+            text = f"{'J’affiche' if cmd['show'] else 'Je masque'} {which}."
+            return reply(text, ui={"cameras": cmd["cameras"], "show": cmd["show"]},
+                         detail=f"commande d'affichage : {cmd['cameras']} -> {'visible' if cmd['show'] else 'masquée'}")
+        return stream(req.robot_url, consigne=None, sid=cmd["id"], seed=req.seed)  # charger un scénario
 
     @app.get("/robot-state")
-    def robot_state(robot_url: str):
-        try:  # la sandbox répond parfois en plusieurs secondes
-            r = requests.get(f"{sandbox(robot_url)}/state/robot", timeout=20)
-            r.raise_for_status()
-            return r.json()
-        except HTTPException:
-            raise
-        except Exception as e:
-            return Response(json.dumps({"error": str(e)}), status_code=502, media_type="application/json")
+    def robot_state(robot_url: str):  # la sandbox répond parfois en plusieurs secondes : relais partagé
+        return relay.get(f"{sandbox(robot_url)}/state/robot")
 
     @app.get("/camera/{name}")
     def camera(name: str, robot_url: str):
         if name not in ("top", "gripper"):
             raise HTTPException(404, "caméra inconnue")
-        try:
-            r = requests.get(f"{sandbox(robot_url)}/image/{name}/rgb", timeout=20)
-            r.raise_for_status()
-        except HTTPException:
-            raise
-        except Exception as e:
-            return Response(json.dumps({"error": str(e)}), status_code=502, media_type="application/json")
-        return Response(r.content, media_type=r.headers.get("content-type", "image/png"),
-                        headers={"Cache-Control": "no-store"})
+        return relay.get(f"{sandbox(robot_url)}/image/{name}/rgb")
 
     @app.get("/depth-preview")
     def depth_preview(robot_url: str):
-        try:
-            r = requests.get(f"{sandbox(robot_url)}/image/top/depth", timeout=20)
-            r.raise_for_status()
-            png = render_depth_png(r.content)
-        except HTTPException:
-            raise
-        except Exception as e:
-            return Response(json.dumps({"error": str(e)}), status_code=502, media_type="application/json")
-        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+        return relay.get(f"{sandbox(robot_url)}/image/top/depth", render=render_depth_png)
 
     @app.get("/{path:path}")
     def ui(path: str):

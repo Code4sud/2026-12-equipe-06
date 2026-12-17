@@ -3,6 +3,7 @@ import { Logo } from "./charte/Logo";
 import { CameraFeed } from "./components/CameraFeed";
 import { CameraModal, type CameraTarget } from "./components/CameraModal";
 import { ChatPanel } from "./components/ChatPanel";
+import { InfoTip } from "./components/InfoTip";
 import { StatsPanel } from "./components/StatsPanel";
 import { summarizeCompute } from "./lib/telemetry";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
@@ -250,6 +251,7 @@ export default function App() {
         <div className="brand">
           <Logo size={26} />
           <span className="brand__name">ClawBot</span>
+          <InfoTip />
         </div>
         <span className="brand__tag">Agent de manipulation robotique</span>
 

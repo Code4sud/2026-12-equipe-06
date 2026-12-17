@@ -4,6 +4,7 @@ import { CameraFeed } from "./components/CameraFeed";
 import { CameraModal, type CameraTarget } from "./components/CameraModal";
 import { ChatPanel } from "./components/ChatPanel";
 import { InfoTip } from "./components/InfoTip";
+import { GearIcon, SettingsModal } from "./components/SettingsModal";
 import { StatsPanel } from "./components/StatsPanel";
 import { applyStatsCommand, dashboardLayout, hasStatistics, statsVisible } from "./lib/layout";
 import { DEFAULT_SELECTION_MODE, runRequest, type SelectionMode } from "./lib/selection";
@@ -51,7 +52,9 @@ function initialTheme(): Theme {
 export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [robotUrl, setRobotUrl] = useState(() => localStorage.getItem(URL_KEY) ?? "");
-  const [inputUrl, setInputUrl] = useState(robotUrl);
+  // sandbox address configured on the agent server: the default, offered again in the settings window
+  const [serverRobotUrl, setServerRobotUrl] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // missions sent and not finished yet: the operator may keep sending, the server queues the arm's work
   const [active, setActive] = useState(0);
@@ -66,8 +69,8 @@ export default function App() {
   const [dictation, setDictation] = useState(false);
   // visible camera feeds, toggled by asking the agent ("Masque la caméra pince"); a hidden feed is not fetched
   const [cameras, setCameras] = useState<CameraId[]>(initialCameras);
-  // object selection mode, kept for the whole conversation until the operator changes it (a reload starts a new
-  // conversation, back to the default Manual Selection)
+  // object selection mode, chosen in the settings window and kept for the whole conversation until the operator
+  // changes it (a reload starts a new conversation, back to the default Manual Selection)
   const [selectionMode, setSelectionMode] = useState<SelectionMode>(DEFAULT_SELECTION_MODE);
 
   // the agent server knows its sandbox address and the loadable scenarios
@@ -78,8 +81,8 @@ export default function App() {
         setScenarios(h.scenarios ?? []);
         setDictation(h.transcription === true);
         if (h.robot_url) {
+          setServerRobotUrl(h.robot_url);
           setRobotUrl((cur) => cur || (h.robot_url as string));
-          setInputUrl((cur) => cur || (h.robot_url as string));
         }
       })
       .catch(() => undefined);
@@ -269,56 +272,59 @@ export default function App() {
     return list;
   }, [scenarios, cameras, camerasShown, statsAvailable, statsOpen]);
 
-  function applyRobotUrl() {
-    setRobotUrl(inputUrl.trim().replace(/\/$/, ""));
-  }
-
   return (
     <div className="app">
       <header className="topbar">
         <div className="brand">
           <Logo size={26} />
           <span className="brand__name">ClawBot</span>
-          <InfoTip />
         </div>
         <span className="brand__tag">Agent de manipulation robotique</span>
 
         <span className="topbar__spacer" />
-
-        <label className="address">
-          <input
-            value={inputUrl}
-            onChange={(e) => setInputUrl(e.target.value)}
-            onBlur={applyRobotUrl}
-            onKeyDown={(e) => e.key === "Enter" && applyRobotUrl()}
-            placeholder="Adresse de la sandbox (http://…)"
-            aria-label="Adresse de la sandbox"
-            spellCheck={false}
-          />
-        </label>
 
         <span className="statusline">
           <span className={`dot ${connected ? "dot--ok" : "dot--bad"}`} />
           <span>{connected ? "Connecté" : "Hors ligne"}</span>
         </span>
 
-        <button
-          className="iconbtn"
-          onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-          aria-label={theme === "light" ? "Passer au thème sombre" : "Passer au thème clair"}
-          title={theme === "light" ? "Thème sombre" : "Thème clair"}
-        >
-          {theme === "light" ? (
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M13.5 9.5A6 6 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-            </svg>
-          ) : (
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          )}
-        </button>
+        <div className="topbar__actions">
+          <button
+            type="button"
+            className="iconbtn"
+            onClick={() => setSettingsOpen(true)}
+            aria-label={
+              selectionMode === "bypass"
+                ? "Ouvrir les paramètres de l'agent (Bypass All actif)"
+                : "Ouvrir les paramètres de l'agent"
+            }
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            title={selectionMode === "bypass" ? "Paramètres · Bypass All actif" : "Paramètres"}
+          >
+            <GearIcon />
+            {/* Bypass All lets the agent choose on its own: it stays visible once the window is closed */}
+            {selectionMode === "bypass" && <span className="iconbtn__badge" aria-hidden="true" />}
+          </button>
+          <InfoTip />
+          <button
+            className="iconbtn"
+            onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+            aria-label={theme === "light" ? "Passer au thème sombre" : "Passer au thème clair"}
+            title={theme === "light" ? "Thème sombre" : "Thème clair"}
+          >
+            {theme === "light" ? (
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M13.5 9.5A6 6 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              </svg>
+            ) : (
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            )}
+          </button>
+        </div>
       </header>
 
       <main className={`layout layout--${layout} ${statsPanel ? "layout--stats" : ""}`}>
@@ -329,8 +335,6 @@ export default function App() {
           onSend={send}
           suggestions={suggestions}
           dictation={dictation}
-          selectionMode={selectionMode}
-          onSelectionModeChange={setSelectionMode}
         />
 
         {/* no camera and no statistics: no side area at all, the conversation takes the whole dashboard */}
@@ -395,6 +399,16 @@ export default function App() {
       </main>
 
       <CameraModal target={camera} online={connected} onClose={() => setCamera(null)} />
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        robotUrl={robotUrl}
+        serverRobotUrl={serverRobotUrl}
+        onRobotUrlChange={setRobotUrl}
+        connected={connected}
+        selectionMode={selectionMode}
+        onSelectionModeChange={setSelectionMode}
+      />
     </div>
   );
 }

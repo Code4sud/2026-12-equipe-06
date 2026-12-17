@@ -11,7 +11,13 @@ interface SettingsModalProps {
   /** sandbox address used by the dashboard (single source of truth: the UI, remembered by the browser) */
   robotUrl: string;
   onRobotUrlChange: (url: string) => void;
-  layoutPreset: LayoutPreset;
+  /** sandbox link as the dashboard's health polling sees it (no request of its own) */
+  connected: boolean;
+  linkChecking: boolean;
+  /** card matching what is on screen now (null: custom combination), from the central display state */
+  activeLayout: LayoutPreset | null;
+  /** default layout saved by the settings, applied at load */
+  defaultLayout: LayoutPreset;
   onLayoutPresetChange: (preset: LayoutPreset) => void;
   selectionMode: SelectionMode;
   onSelectionModeChange: (mode: SelectionMode) => void;
@@ -25,7 +31,10 @@ export function SettingsModal({
   onClose,
   robotUrl,
   onRobotUrlChange,
-  layoutPreset,
+  connected,
+  linkChecking,
+  activeLayout,
+  defaultLayout,
   onLayoutPresetChange,
   selectionMode,
   onSelectionModeChange,
@@ -76,10 +85,14 @@ export function SettingsModal({
         {round > 0 && (
           <div className="settings__body" key={round}>
             <Section id="settings-sandbox" title="Sandbox">
-              <SandboxField robotUrl={robotUrl} onChange={onRobotUrlChange} />
+              <SandboxField
+                robotUrl={robotUrl}
+                onChange={onRobotUrlChange}
+                status={!robotUrl ? "offline" : linkChecking ? "checking" : connected ? "online" : "offline"}
+              />
             </Section>
             <Section id="settings-layout" title="Disposition">
-              <LayoutPicker value={layoutPreset} onChange={onLayoutPresetChange} />
+              <LayoutPicker active={activeLayout} preferred={defaultLayout} onChange={onLayoutPresetChange} />
             </Section>
             <Section id="settings-selection" title="Sélection des objets">
               <SelectionPicker value={selectionMode} onChange={onSelectionModeChange} />
@@ -105,11 +118,17 @@ export function SettingsIcon() {
   );
 }
 
-/** The small lightning bolt of Bypass All (the same one as the former selector under the chat). */
+/** The lightning bolt of Bypass All: filled, in the « ok » green of the theme. */
 export function BoltIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    <svg className="bolt" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -125,7 +144,29 @@ function Section({ id, title, children }: { id: string; title: string; children:
 
 /* ---------- sandbox: one field, « Enregistrer » only once something changed ---------- */
 
-function SandboxField({ robotUrl, onChange }: { robotUrl: string; onChange: (url: string) => void }) {
+type LinkStatus = "online" | "offline" | "checking";
+
+const LINK_LABEL: Record<LinkStatus, string> = { online: "Connectée", offline: "Hors ligne", checking: "Vérification…" };
+
+/** Sandbox link pill: what the health polling really saw, never just « an address is filled in ». */
+function LinkPill({ status }: { status: LinkStatus }) {
+  return (
+    <span className={`pill pill--${status}`} role="status" aria-live="polite">
+      <span className="pill__dot" aria-hidden="true" />
+      {LINK_LABEL[status]}
+    </span>
+  );
+}
+
+function SandboxField({
+  robotUrl,
+  onChange,
+  status,
+}: {
+  robotUrl: string;
+  onChange: (url: string) => void;
+  status: LinkStatus;
+}) {
   const [draft, setDraft] = useState(robotUrl);
   const [error, setError] = useState<string | null>(null);
   const dirty = draft.trim().replace(/\/+$/, "") !== robotUrl;
@@ -145,9 +186,12 @@ function SandboxField({ robotUrl, onChange }: { robotUrl: string; onChange: (url
 
   return (
     <form className="settings__field" onSubmit={submit} noValidate>
-      <label className="settings__label" htmlFor="settings-sandbox-url">
-        Adresse de la sandbox
-      </label>
+      <span className="settings__labelrow">
+        <label className="settings__label" htmlFor="settings-sandbox-url">
+          Adresse de la sandbox
+        </label>
+        <LinkPill status={status} />
+      </span>
       <span className="settings__row">
         <input
           id="settings-sandbox-url"
@@ -198,29 +242,57 @@ function useRadioKeys<T>(ids: T[], onChange: (id: T) => void) {
 
 /* ---------- layout presets: cards with a miniature of the dashboard ---------- */
 
-function LayoutPicker({ value, onChange }: { value: LayoutPreset; onChange: (preset: LayoutPreset) => void }) {
+function LayoutPicker({
+  active,
+  preferred,
+  onChange,
+}: {
+  active: LayoutPreset | null;
+  preferred: LayoutPreset;
+  onChange: (preset: LayoutPreset) => void;
+}) {
   const keys = useRadioKeys(LAYOUT_PRESETS.map((p) => p.id), onChange);
+  const preferredLabel = LAYOUT_PRESETS.find((p) => p.id === preferred)?.label;
   return (
-    <div className="layouts" role="radiogroup" aria-labelledby="settings-layout">
-      {LAYOUT_PRESETS.map((p, i) => {
-        const on = p.id === value;
-        return (
-          <button
-            key={p.id}
-            ref={keys.ref(i)}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            tabIndex={on ? 0 : -1}
-            className={`layouts__opt ${on ? "layouts__opt--on" : ""}`}
-            onClick={() => onChange(p.id)}
-            onKeyDown={(e) => keys.onKeyDown(e, i)}
-          >
-            <LayoutPreview preset={p.id} />
-            <span className="layouts__label">{p.label}</span>
-          </button>
-        );
-      })}
+    <div className="settings__field">
+      <div className="layouts" role="radiogroup" aria-labelledby="settings-layout" aria-describedby="settings-layout-state">
+        {LAYOUT_PRESETS.map((p, i) => {
+          const on = p.id === active;
+          // with a custom combination no card is checked: the first one stays reachable with Tab
+          const focusable = active ? on : i === 0;
+          return (
+            <button
+              key={p.id}
+              ref={keys.ref(i)}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              tabIndex={focusable ? 0 : -1}
+              className={`layouts__opt ${on ? "layouts__opt--on" : ""}`}
+              onClick={() => onChange(p.id)}
+              onKeyDown={(e) => keys.onKeyDown(e, i)}
+            >
+              <LayoutPreview preset={p.id} />
+              <span className="layouts__label">
+                {p.label}
+                {p.id === preferred && <span className="layouts__default">Par défaut</span>}
+              </span>
+              <span className="layouts__check" aria-hidden="true">
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+                  <path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p id="settings-layout-state" className={`settings__hint ${active ? "" : "layouts__custom"}`}>
+        {!active
+          ? "Affichage personnalisé : statistiques sans caméras. Choisis une disposition pour revenir à un modèle."
+          : active !== preferred
+            ? `Affichage modifié depuis la conversation. Au prochain chargement : « ${preferredLabel} ».`
+            : "Choisir une disposition l'applique tout de suite et la garde par défaut."}
+      </p>
     </div>
   );
 }

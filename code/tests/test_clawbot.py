@@ -632,3 +632,40 @@ def test_ball_is_centered_between_both_jaws():
                "height_mm": 35.0}
         assert m.pick(ctx, obj)[0] is obj
         assert abs(goes[1]["x"] - (0.2 + half + m.JAW_OFFSET)) < 1e-9, (shape, goes[1])  # position de saisie
+
+
+def test_labels_agree_in_gender():
+    """« la petite boule bleue », « la grande boule verte la plus à droite » : couleur et taille accordées."""
+    from clawbot.challenges.manipulation import describe, move_steps, noun
+    assert describe({"shape": "boule", "size": "petit", "color": "bleu"}, "cube") == "la petite boule bleue"
+    assert describe({"shape": "boule", "size": "grand", "color": "vert", "side": "droite"}, "cube") == \
+        "la grande boule verte la plus à droite"
+    assert describe({"shape": "boule", "color": "rouge"}, "cube") == "la boule rouge"
+    assert describe({"size": "petit", "color": "bleu"}, "cube") == "le petit cube bleu"
+    assert describe({"color": "vert"}, "plateau") == "le plateau vert"
+    assert noun({"shape": "boule", "size": "petit", "color": "jaune"}) == "petite boule jaune"
+    assert move_steps({"shape": "boule", "size": "petit", "color": "bleu"}, {"color": "bleu"})[0] == \
+        "Saisir la petite boule bleue"
+
+
+@pytest.mark.parametrize("text, cube, tray", [
+    ("Pose la petite boule bleutée sur le plateau vert pistache.", {"shape": "boule", "size": "petit", "color": "bleu"},
+     {"color": "vert"}),
+    ("Mets la GROSSE balle rougeâtre dans le bac jaunâtre", {"shape": "boule", "size": "grand", "color": "rouge"},
+     {"color": "jaune"}),
+    ("Dépose le pavé géant émeraude sur la plaque azure", {"shape": "cube", "size": "grand", "color": "vert"},
+     {"color": "bleu"}),
+    ("prends la minuscule bille dorée", {"shape": "boule", "size": "petit", "color": "jaune"}, None),
+])
+def test_human_variants_are_understood(text, cube, tray):
+    goal = parse(text)
+    assert goal["cube"] == cube and goal.get("tray") == tray
+
+
+def test_oreus_feminine_or_plural_values_are_accepted():
+    from clawbot.challenges import from_llm
+    goal = from_llm({"action": "place", "cube": {"shape": "boule", "size": "petite", "color": "bleue"},
+                     "tray": {"color": "Vertes"}})
+    assert goal["cube"] == {"shape": "boule", "size": "petit", "color": "bleu"} and goal["tray"] == {"color": "vert"}
+    rules = from_llm({"action": "sort", "rules": [{"cube": {"color": "rouges", "shape": "boules"}, "tray": {"color": "same"}}]})
+    assert rules["rules"][0]["cube"] == {"color": "rouge", "shape": "boule"}

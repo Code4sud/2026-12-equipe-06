@@ -18,7 +18,7 @@ import numpy as np
 from ..api import APIError
 from ..perception import point_in_tray
 from ..robot import MotionError
-from .manipulation import ALLOWED, OBJ_ONLY, Ambiguity, NotFound, canon, describe, find_same, fits, move_steps, same_sort, select
+from .manipulation import ALLOWED, OBJ_ONLY, Ambiguity, NotFound, canon, describe, find_same, fits, llm_value, move_steps, noun, same_sort, select
 
 SAME = "same"  # destination « plateau de même couleur que le cube »
 KEEP = "keep"  # destination « ne pas bouger » (réponse « laisse-le » à une question de l'agent)
@@ -106,8 +106,8 @@ def from_llm(answer: dict) -> dict:
         cube, tray = r.get("cube"), r.get("tray")
         if not isinstance(cube, dict) or not isinstance(tray, dict) or not tray:
             raise ValueError(f"règle incomplète : {r!r}")
-        cube = {k: v for k, v in cube.items() if v is not None}
-        tray = {k: v for k, v in tray.items() if v is not None}
+        cube = {k: llm_value(v) for k, v in cube.items() if v is not None}
+        tray = {k: llm_value(v) for k, v in tray.items() if v is not None}
         for k, v in cube.items():
             if v not in ALLOWED.get(k, ()):
                 raise ValueError(f"cube.{k} = {v!r} non reconnu")
@@ -243,7 +243,11 @@ def capacity_issues(scene: dict, rules: list[dict]) -> list[str]:
 
 
 def name(cube: dict) -> str:
-    return f"{cube['size']} {cube['color']}" + (" (boule)" if cube.get("shape") == "boule" else "")
+    return noun(cube)
+
+
+def tombe(cube: dict) -> str:
+    return "tombée" if cube.get("shape") == "boule" else "tombé"
 
 
 # ---------------------------------------------------------------- exécution
@@ -326,7 +330,7 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int,
         expected = len(occupants) + sum(1 for _, t in todo if t["id"] == tray["id"])
         slot = choose_slot(tray, occupants, expected)
         ctx.log("plan", f"étape {step} : {cube['id']} -> {tray['id']} en ({slot[0]:.3f}, {slot[1]:.3f})")
-        ctx.think(f"Étape {step} : je prends le {name(cube)} (le plus proche du bras parmi les {len(todo)} restants) "
+        ctx.think(f"Étape {step} : je prends {describe(cube, 'cube')} (le plus proche du bras parmi les {len(todo)} restants) "
                   f"pour {tray['id']}"
                   + (f", où {len(occupants)} cube(s) sont déjà posés : je vise l'emplacement libre le plus éloigné d'eux."
                      if occupants else (", qu'il partagera : je le pose dans un coin pour laisser la place aux suivants."
@@ -356,7 +360,7 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int,
         except (MotionError, APIError) as e:  # le cube reste en main : la saisie suivante ouvre la pince d'abord
             ctx.step(carry, "failed")
             ctx.step(put, "skipped")
-            ctx.think(f"Je n'arrive pas à poser le {name(cube)} dans {tray['id']} ({str(e)[:120]}) : je range les "
+            ctx.think(f"Je n'arrive pas à poser {describe(cube, 'cube')} dans {tray['id']} ({str(e)[:120]}) : je range les "
                       f"autres et j'y reviendrai à la fin.")
             failures.append(f"{cube['id']} : dépôt impossible")
             todo = todo[1:]
@@ -374,7 +378,7 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int,
         ctx.step(put, "skipped")
         failures.append(f"{cube['id']} : tombé pendant le transport")
         if not pinned:  # le contrôle final le retrouvera sur la table
-            ctx.think(f"Le {name(cube)} est tombé en route : je range les autres et j'y reviendrai à la fin.")
+            ctx.think(f"{describe(cube, 'cube').capitalize()} est {tombe(cube)} en route : je range les autres et j'y reviendrai à la fin.")
             todo = todo[1:]
             continue
         ctx.step("Observer à nouveau la scène")
@@ -388,7 +392,7 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int,
                 for r in pinned:
                     r["cube"]["at"] = list(loose[0]["xyz"][:2])
                 blocked.append(loose[0]["xyz"][:2])  # repris au passage suivant, après les autres
-                ctx.think(f"Je retrouve le {name(slipped)} tombé en ({loose[0]['xyz'][0]:.3f}, "
+                ctx.think(f"Je retrouve {describe(slipped, 'cube')} {tombe(slipped)} en ({loose[0]['xyz'][0]:.3f}, "
                           f"{loose[0]['xyz'][1]:.3f}) : c'est toujours lui que vise la consigne, je le reprendrai "
                           f"à la fin.")
         scene, placed = new, []

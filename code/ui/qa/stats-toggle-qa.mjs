@@ -48,6 +48,11 @@ const VIEWPORTS = [
   { width: 390, height: 844, name: "mobile 390" },
 ];
 
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 async function setup(browser, viewport, theme) {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
@@ -58,7 +63,8 @@ async function setup(browser, viewport, theme) {
   await page.route("**/robot-state**", (r) => r.fulfill({
     json: { so101f: { status: { connected: true, mode: "sim" }, position: { x: 0.2, y: 0, z: 0.1 } } },
   }));
-  await page.route(/\/(camera|depth-preview)/, (r) => r.fulfill({ status: 404, body: "" }));
+  // a real (tiny) frame: the statistics tab only exists next to an available camera
+  await page.route(/\/(camera|depth-preview)/, (r) => r.fulfill({ contentType: "image/png", body: PNG }));
   await page.route("**/run", (r) => r.fulfill({
     contentType: "application/x-ndjson",
     body: [
@@ -69,6 +75,9 @@ async function setup(browser, viewport, theme) {
   }));
   await page.goto(URL);
   await page.waitForSelector(".drawer-toggle", { timeout: 10000 });
+  // the panel is open by default next to the cameras: these checks start from the closed state
+  await page.click(".drawer-toggle");
+  await page.waitForSelector('.drawer-toggle[aria-expanded="false"]');
   return { context, page };
 }
 
@@ -209,7 +218,7 @@ for (const theme of ["light", "dark"]) {
   check("journal toggle: expanded state in accent, distinct from collapsed", expanded.expanded === "true" && expanded.color === accent && collapsed.color !== accent, `${collapsed.color} -> ${expanded.color}`);
   check("journal toggle: transitioned", collapsed.transition.split(",").every((d) => parseFloat(d) > 0), collapsed.transition);
   const surface2 = await page.evaluate(() => { const d = document.createElement("i"); d.style.color = "var(--surface-2)"; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; });
-  const themeBtn = page.locator(".iconbtn");
+  const themeBtn = page.locator('button[aria-label^="Passer au thème"]');
   await themeBtn.hover(); await page.mouse.down(); await settle(page, 250);
   const pressed = await themeBtn.evaluate((e) => getComputedStyle(e).backgroundColor);
   await page.mouse.up();

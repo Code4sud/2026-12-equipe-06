@@ -11,17 +11,19 @@ type Theme = "light" | "dark";
 
 const THEME_KEY = "clawbot:theme";
 const URL_KEY = "clawbot:robot";
-const CAMS_KEY = "clawbot:cameras";
+// v2: the old key saved every camera on each load, it would override the new default
+const CAMS_KEY = "clawbot:cameras:v2";
 const ALL_CAMS: CameraId[] = ["top", "gripper", "depth"];
+const DEFAULT_CAMS: CameraId[] = ["top"];
 
 function initialCameras(): CameraId[] {
   try {
     const saved = JSON.parse(localStorage.getItem(CAMS_KEY) ?? "null");
     if (Array.isArray(saved)) return ALL_CAMS.filter((c) => saved.includes(c));
   } catch {
-    /* corrupted value: fall back to every camera */
+    /* corrupted value: fall back to the default */
   }
-  return ALL_CAMS;
+  return DEFAULT_CAMS;
 }
 
 let nextMessageId = 1;

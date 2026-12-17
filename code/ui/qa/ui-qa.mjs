@@ -171,11 +171,9 @@ for (const v of VIEWPORTS) {
   check(`${tag}: camera images decoded (naturalWidth > 0)`, closed.cams.every((c) => c.img && c.img.nw > 0), closed.cams.map((c) => c.img?.nw).join(","));
   check(`${tag}: camera images keep ratio (object-fit: contain)`, closed.cams.every((c) => c.img?.fit === "contain"));
   if (!closed.stats) {
-    // vertical toggle (wide layout): the edge facing the panel is the right one,
-    // horizontal toggle (narrow layout): it is the bottom one.
-    const vertical = closed.toggle && closed.toggle.h > closed.toggle.w;
-    const fused = vertical ? closed.toggleStyle?.borderRight : closed.toggleStyle?.borderBottom;
-    check(`${tag}: toggle owns the panel when closed (fused edge = panel bg)`, fused === closed.sideBg, `${vertical ? "right" : "bottom"}: ${fused} vs ${closed.sideBg}`);
+    // same pill in both states: uniform border, panel surface background
+    const t = closed.toggleStyle;
+    check(`${tag}: toggle closed: uniform border, panel background`, !!t && new Set([t.borderLeft, t.borderRight, t.borderTop, t.borderBottom]).size === 1 && t.bg === closed.sideBg, JSON.stringify(t));
   }
 
   await cdp.ev(`document.querySelector('.drawer-toggle').click()`);
@@ -202,7 +200,7 @@ const [dessus, pince, prof] = expanded.cams;
 check("1440 expanded: Dessus is ~1.6x taller than the others", Math.abs(dessus.h / pince.h - 1.6) < 0.15, `${dessus.h}/${pince.h}=${(dessus.h / pince.h).toFixed(2)}`);
 check("1440 expanded: Pince and Profondeur are equal size", Math.abs(pince.w - prof.w) <= 2 && Math.abs(pince.h - prof.h) <= 2, `${pince.w}x${pince.h} vs ${prof.w}x${prof.h}`);
 check("1440 expanded: panel wider than chat", expanded.side.w > expanded.chat.w, `side=${expanded.side.w} chat=${expanded.chat.w}`);
-check("1440 expanded: toggle owns the chat side (left edge fused with chat)", expanded.toggleStyle?.borderLeft === "rgb(17, 18, 20)", expanded.toggleStyle?.borderLeft ?? "n/a");
+check("1440 expanded: toggle keeps the same pill when open (panel background, uniform border)", expanded.toggleStyle?.bg === expanded.sideBg && expanded.toggleStyle?.borderLeft === expanded.toggleStyle?.borderRight, JSON.stringify(expanded.toggleStyle));
 
 // modal
 await cdp.ev(`document.querySelector('.cam__open').click()`);

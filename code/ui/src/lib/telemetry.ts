@@ -5,26 +5,12 @@
  */
 
 /**
- * Mistral Small 4 (mistral-small-4-0-26-03, 119 B parameters, 6.5 B active) public price, per million tokens:
- * 0.15 USD input, 0.60 USD output (docs.mistral.ai/models/mistral-small-4-0-26-03).
- * Oreus publishes no per-token price for its agents: this public rate of the underlying model is the reference,
- * so every euro figure derived from it is an estimate. Replace with the Oreus rate once known.
+ * Mistral Small 4 (mistral-small-4-119b) public price, per million tokens: 0.15 input, 0.60 output
+ * (docs.mistral.ai/inference/pricing, published in USD).
+ * shortcut: Oreus publishes no per-token price and the USD figure is used as euros; replace with the Oreus rate once known.
  */
-export const USD_PAR_M_TOKENS_ENTREE = 0.15;
-export const USD_PAR_M_TOKENS_SORTIE = 0.6;
-
-/** ECB euro reference rate of 10 December 2026: 1 EUR = 1.0855 USD (the price above is published in dollars). */
-export const USD_PAR_EUR = 1.0855;
-
-export const EUR_PAR_M_TOKENS_ENTREE = USD_PAR_M_TOKENS_ENTREE / USD_PAR_EUR;
-export const EUR_PAR_M_TOKENS_SORTIE = USD_PAR_M_TOKENS_SORTIE / USD_PAR_EUR;
-
-/**
- * Electricity price used to turn the energy estimate into euros: 0.18 EUR/kWh, EU average for non-household
- * consumers, first half of 2026 (Eurostat). An order of magnitude, kept apart from the token cost: the token price
- * already pays for the provider's electricity.
- */
-export const EUR_PAR_KWH = 0.18;
+export const EUR_PAR_M_TOKENS_ENTREE = 0.15;
+export const EUR_PAR_M_TOKENS_SORTIE = 0.6;
 
 /**
  * Energy per output token, EcoLogits method (ecologits.ai, LLM inference): 1.17e-6·e^(-0.0112·64)·6.5 + 4.05e-5
@@ -105,8 +91,9 @@ export function formatDateTime(ms: number): string {
 }
 
 /**
- * What one ClawBot answer consumed, from the usage Oreus really returned for it. A field is null when the data
- * does not exist: the UI says « Non disponible », never a made-up zero.
+ * What one ClawBot answer consumed, from the usage Oreus really returned for it. Cost and energy come from
+ * summarizeCompute, the same figures as the statistics panel. A field is null when the data does not exist:
+ * the UI says « Non disponible », never a made-up zero.
  */
 export interface ResponseMeta {
   /** when the answer reached the browser (ms since epoch) */
@@ -118,12 +105,10 @@ export interface ResponseMeta {
   /** measured, null when Oreus did not split prompt and completion for every call */
   tokensIn: number | null;
   tokensOut: number | null;
-  /** estimated token cost, euros (public price converted at the ECB rate) */
+  /** estimated cost, euros (statistics panel figure) */
   costEur: number | null;
-  /** estimated energy (EcoLogits method), watt-hours */
+  /** estimated energy, watt-hours (statistics panel figure) */
   energyWh: number | null;
-  /** that energy priced at the electricity rate, euros: separate from the token cost */
-  energyEur: number | null;
 }
 
 export function responseMetadata(events: readonly UsageEvent[], at?: number): ResponseMeta {
@@ -136,17 +121,15 @@ export function responseMetadata(events: readonly UsageEvent[], at?: number): Re
     tokensOut: null,
     costEur: null,
     energyWh: null,
-    energyEur: null,
   };
   if (calls.length === 0) return meta;
-  meta.tokens = calls.reduce((n, e) => n + (e.tokens ?? 0), 0);
+  const c = summarizeCompute(calls.map((e) => ({ event: "", ...e })));
+  meta.tokens = c.totalTokens;
   // the split is only usable if every call carries it: a partial sum would understate the cost
-  const split = calls.every((e) => (e.tokens_in ?? 0) + (e.tokens_out ?? 0) > 0);
-  if (!split) return meta;
+  if (!calls.every((e) => (e.tokens_in ?? 0) + (e.tokens_out ?? 0) > 0)) return meta;
   meta.tokensIn = calls.reduce((n, e) => n + (e.tokens_in ?? 0), 0);
   meta.tokensOut = calls.reduce((n, e) => n + (e.tokens_out ?? 0), 0);
-  meta.costEur = calls.reduce((n, e) => n + euros(e), 0);
-  meta.energyWh = calls.reduce((n, e) => n + wattHours(e), 0);
-  meta.energyEur = (meta.energyWh / 1000) * EUR_PAR_KWH;
+  meta.costEur = c.totalEur;
+  meta.energyWh = c.totalWh;
   return meta;
 }

@@ -175,10 +175,10 @@ try {
     const meta = sp(await withUsage.locator(".meta").innerText());
     check("date and time of the answer", /\d{1,2} déc\. 2026.*\d{2}:\d{2}:\d{2}/.test(meta), meta);
     check("measured tokens with the input / output split", meta.includes("2 119 tokens") && meta.includes("2 084 entrée · 35 sortie"));
-    check("token cost converted to euros, labelled as an estimate", meta.includes("≈ 0,00031 € estimé"));
-    check("energy in Wh and its electricity cost, kept apart and labelled", meta.includes("≈ 0,0062 Wh estimé · électricité ≈ 0,0000011 €"));
+    check("token cost in euros, statistics panel figure, labelled as an estimate", meta.includes("≈ 0,00033 € estimé"));
+    check("energy in Wh, statistics panel figure, labelled as an estimate", meta.includes("≈ 0,0062 Wh estimé"));
     const titles = await withUsage.locator(".meta__item").evaluateAll((els) => els.map((e) => e.getAttribute("title")));
-    check("each estimate explains its method", /Mistral Small 4/.test(titles[2]) && /BCE/.test(titles[2]) && /EcoLogits/.test(titles[3]));
+    check("each estimate explains its method", /Mistral Small 4/.test(titles[2]) && /Statistiques/.test(titles[2]) && /EcoLogits/.test(titles[3]));
     await without.hover();
     const missing = sp(await without.locator(".meta").innerText());
     check(

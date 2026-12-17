@@ -1,27 +1,24 @@
 import {
-  EUR_PAR_KWH,
+  EUR_PAR_M_TOKENS_ENTREE,
+  EUR_PAR_M_TOKENS_SORTIE,
   formatDateTime,
   formatEnergy,
   formatEur,
   formatTokens,
   responseMetadata,
-  USD_PAR_EUR,
-  USD_PAR_M_TOKENS_ENTREE,
-  USD_PAR_M_TOKENS_SORTIE,
 } from "../lib/telemetry";
 import type { LogEntry } from "../lib/types";
 
 const UNAVAILABLE = "Non disponible";
 const fr = (n: number) => n.toLocaleString("fr-FR");
 
+// same figures as the statistics panel (lib/telemetry.ts)
 const COST_METHOD =
-  `Estimation : tarif public de Mistral Small 4 (${fr(USD_PAR_M_TOKENS_ENTREE)} $ par million de tokens d'entrée, ` +
-  `${fr(USD_PAR_M_TOKENS_SORTIE)} $ en sortie), converti au taux BCE du 10/12/2026 (1 € = ${fr(USD_PAR_EUR)} $). ` +
-  `Oreus ne publie pas de tarif par token.`;
+  `Estimation, même calcul que le panneau Statistiques : tarif public de Mistral Small 4 ` +
+  `(${fr(EUR_PAR_M_TOKENS_ENTREE)} € par million de tokens d'entrée, ${fr(EUR_PAR_M_TOKENS_SORTIE)} € en sortie).`;
 const ENERGY_METHOD =
-  `Estimation, pas une mesure : méthode EcoLogits sur les tokens de sortie, GPU seuls (hors serveur et refroidissement). ` +
-  `Équivalent électrique au prix moyen de ${fr(EUR_PAR_KWH)} €/kWh (Eurostat, entreprises UE, 1er semestre 2026), ` +
-  `distinct du coût des tokens.`;
+  "Estimation, pas une mesure, même calcul que le panneau Statistiques : méthode EcoLogits sur les tokens de sortie, " +
+  "GPU seuls (hors serveur et refroidissement).";
 
 function Icon({ d }: { d: string }) {
   return (
@@ -92,7 +89,7 @@ export function ResponseMetaBar({ log, at }: { log: readonly LogEntry[]; at?: nu
           `Énergie : ${UNAVAILABLE.toLowerCase()}`
         ) : (
           <>
-            ≈ {formatEnergy(m.energyWh)} <span className="meta__sub">estimé · électricité ≈ {formatEur(m.energyEur!)}</span>
+            ≈ {formatEnergy(m.energyWh)} <span className="meta__sub">estimé</span>
           </>
         )}
       </span>

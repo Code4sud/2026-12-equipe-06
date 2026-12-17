@@ -242,6 +242,28 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .msg__text--ok { color: var(--ok); }
 .msg__text--bad { color: var(--bad); }
 .msg__text--ask { color: var(--warn); }
+/* stopped on request: neutral text with a "stopped" badge, distinct from a failure (red) */
+.msg__text--stopped { color: var(--text); }
+
+/* execution status badge: queued, being stopped, stopped */
+.exec {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  align-self: flex-start;
+  margin-right: var(--sp-2);
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2);
+  vertical-align: 1px;
+}
+.exec--cancelling { color: var(--warn); border-color: var(--warn); }
+.exec--cancelled { color: var(--warn); border-color: var(--warn); background: transparent; }
+.exec--cancelled::before { content: ""; width: 7px; height: 7px; border-radius: 1.5px; background: currentColor; }
 
 .msg__note {
   font-size: var(--fs-caption);
@@ -321,6 +343,12 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .plan__step--failed { color: var(--bad); }
 .plan__step--failed .plan__mark { background: var(--bad); border-color: var(--bad); color: var(--accent-fg); }
 .plan__step--skipped .plan__label { text-decoration: line-through; }
+.plan__step--interrupted { color: var(--warn); font-weight: 600; }
+.plan__step--interrupted .plan__mark { border-color: var(--warn); color: var(--warn); font-size: 8px; }
+.plan__step--cancelled { color: var(--faint); }
+.plan__step--cancelled .plan__mark { border-style: dashed; }
+.plan__tag { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--faint); white-space: nowrap; }
+.plan__step--interrupted .plan__tag { color: var(--warn); }
 .plan__bar { height: 4px; border-radius: var(--radius-pill); background: var(--surface-3); overflow: hidden; }
 .plan__bar span { display: block; height: 100%; background: var(--accent); transition: width 0.3s ease; }
 
@@ -407,6 +435,25 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   cursor: pointer;
 }
 .send:disabled { background: var(--surface-3); color: var(--faint); cursor: default; }
+
+/* stop: same shape as send, outlined so it never reads as "send"; shown only while a command runs */
+.stop {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--text);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.stop:hover:not(:disabled) { background: var(--surface-2); }
+.stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.stop:disabled { border-color: var(--border-strong); color: var(--faint); cursor: default; }
+.stop--pending { animation: pulse 1.6s ease-in-out infinite; }
 
 /* dictation: a quiet icon next to send, red while recording */
 .mic {
@@ -663,7 +710,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: translateY(4px) scale(0.99); } }
 @media (prefers-reduced-motion: reduce) {
-  .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
+  .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording, .stop--pending { animation: none; }
   .plan__bar span { transition: none; }
   .layout { transition: none; }
   .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }

@@ -61,7 +61,8 @@ UI_DIST = Path(__file__).resolve().parent.parent / "ui" / "dist"
 EVENT_OF = {"raisonnement": "reasoning", "perception": "perception", "compréhension": "intent",
             "décision": "plan", "plan": "plan", "robot": "command", "saisie": "observation",
             "vérification": "verification", "scénario": "status", "bilan": "status",
-            "question": "question", "erreur": "failure", "étapes": "steps"}
+            "question": "question", "erreur": "failure", "étapes": "steps",
+            "annulation": "cancel"}
 
 
 FEED_NAMES = {"top": "du dessus", "gripper": "de la pince", "depth": "de profondeur"}
@@ -148,10 +149,11 @@ def stopped_summary(report: dict) -> str:
     """Message de fin d'une commande arrêtée : ce qui a été fait, ce qui ne l'a pas été, et l'état du bras."""
     steps = report.get("steps") or []
     done = sum(s["state"] == "done" for s in steps)
-    not_run = sum(s["state"] in ("cancelled", "interrupted") for s in steps)
+    cut = sum(s["state"] == "interrupted" for s in steps)
+    not_run = sum(s["state"] == "cancelled" for s in steps)
     text = "Commande arrêtée à votre demande"
     if steps:
-        text += f" : {done} étape(s) réalisée(s) sur {len(steps)}, {not_run} non exécutée(s) ou interrompue(s)"
+        text += f" : {done} étape(s) réalisée(s) sur {len(steps)}, {cut} interrompue(s), {not_run} non exécutée(s)"
     text += "."
     arm = [h for h in report.get("arret_bras") or [] if h.get("stop_sent")]
     if arm:

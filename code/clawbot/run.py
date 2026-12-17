@@ -13,7 +13,7 @@ from .calibration import Calibration
 from . import challenges
 from .challenges import autonomie, manipulation, tri
 from .challenges.manipulation import (MANUAL, SELECTION_MODES, Ambiguity, canon, describe, describe_scene, fits,
-                                      precise, same_sort, select)
+                                      noun, precise, same_sort, select)
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
@@ -210,8 +210,7 @@ class Context:
         name = f"obs{self.n_obs:02d}"
         cv2.imwrite(str(self.dir / f"{name}.png"), annotate(rgb, scene))
         (self.dir / f"{name}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1), encoding="utf-8")
-        summary = ", ".join(f"{c['size']} {c['color']}" + (" (boule)" if c["shape"] == "boule" else "")
-                            for c in scene["cubes"]) or "aucun objet"
+        summary = ", ".join(noun(c) for c in scene["cubes"]) or "aucun objet"
         self.log("perception", f"{label} : {len(scene['cubes'])} objets ({summary}), "
                                f"{len(scene['trays'])} plateaux ({', '.join(t['color'] for t in scene['trays'])})",
                  image=f"{name}.png")

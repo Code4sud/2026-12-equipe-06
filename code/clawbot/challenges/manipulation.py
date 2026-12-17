@@ -33,15 +33,15 @@ class NotFound(Ambiguity):
 # synonymes ramenés au vocabulaire de la perception (texte sans accents, en minuscules)
 SYNONYMS = [
     (r"plate-?formes?|bacs?|plaques?|zones?(?! de travail)|supports?|socles?|tablettes?|paniers?|receptacles?", "plateau"),
-    (r"boites?|blocs?|briques?|caisses?|cubes?", "cube"),
-    (r"spheres?|balles?|billes?|boules?", "boule"),
+    (r"boites?|blocs?|briques?|caisses?|paves?|cubes?", "cube"),
+    (r"spheres?|balles?|ballons?|billes?|boulettes?|boules?", "boule"),
     (r"objets?|pieces?|elements?", "objet"),  # sans forme : cube ou boule
-    (r"azur|marine|cyan|ciel|bleue?s?", "bleu"),
-    (r"ecarlates?|bordeaux|carmin|vermillon|cerises?|rouges?", "rouge"),
-    (r"dore(e|es|s)?|citron|moutarde|jaunes?", "jaune"),
-    (r"emeraudes?|kaki|olives?|menthe|sapin|vert(e|es|s)?", "vert"),
-    (r"gros(se|ses)?|large(s)?|enormes?|grand(e|es|s)?", "grand"),
-    (r"mini|minuscules?|petit(e|es|s)?", "petit"),
+    (r"azure?s?|marine|cyan|ciel|indigo|saphir|bleute?e?s?|bleuatres?|bleux|bleue?s?", "bleu"),
+    (r"ecarlates?|bordeaux|carmin|vermillon|vermeil(le|les|s)?|grenat|rubis|cerises?|rougeatres?|rouges?", "rouge"),
+    (r"dore(e|es|s)?|citron|moutarde|safran|canaris?|jaunatres?|jaunes?", "jaune"),
+    (r"emeraudes?|kaki|olives?|menthe|sapin|jade|pistache|verdatres?|vert(e|es|s)?", "vert"),
+    (r"gros(se|ses)?|large(s)?|enormes?|immenses?|geant(e|es|s)?|maxi|grand(e|es|s)?", "grand"),
+    (r"mini|minuscules?|petiot(e|es|s)?|riquiqui|petit(e|es|s)?", "petit"),
     (r"teintes?|coloris|couleurs", "couleur"),
 ]
 
@@ -100,6 +100,11 @@ ALLOWED = {"color": set(COLORS.values()), "size": {"petit", "grand"}, "side": {"
 OBJ_ONLY = ("size", "shape")  # critères qu'un plateau n'a pas
 
 
+def llm_value(v):
+    """« bleue », « Grandes », « boules » rendus par l'agent Oreus -> vocabulaire de la perception."""
+    return canon(v).strip() if isinstance(v, str) else v
+
+
 def from_llm(answer: dict) -> dict:
     """Valide l'objectif rendu par l'agent Oreus : seules passent les valeurs que la perception sait reconnaître."""
     if "question" in answer:
@@ -112,7 +117,7 @@ def from_llm(answer: dict) -> dict:
         spec = answer.get(key)
         if not isinstance(spec, dict):
             raise ValueError(f"{key} manquant dans {answer}")
-        spec = {k: v for k, v in spec.items() if v is not None}
+        spec = {k: llm_value(v) for k, v in spec.items() if v is not None}
         for k, v in spec.items():
             if v not in ALLOWED.get(k, ()) or (key == "tray" and k in OBJ_ONLY):
                 raise ValueError(f"{key}.{k} = {v!r} non reconnu")
@@ -261,18 +266,27 @@ def options(cands: list[dict], objs: list[dict], what: str) -> list[dict]:
 SIDE_TXT = {"gauche": "le plus à gauche", "droite": "le plus à droite", "milieu": "du milieu"}
 
 
+FEMININE = {"bleu": "bleue", "vert": "verte", "grand": "grande", "petit": "petite"}  # rouge, jaune : inchangés
+
+
+def noun(obj: dict, what: str = "cube") -> str:
+    """{'size': 'petit', 'shape': 'boule', 'color': 'bleu'} -> « petite boule bleue » : accordé, sans article."""
+    fem = what == "cube" and obj.get("shape") == "boule"
+    agree = (lambda w: FEMININE.get(w, w)) if fem else (lambda w: w)
+    words = [agree(obj.get("size")), "boule" if fem else what, agree(obj.get("color"))]
+    return " ".join(w for w in words if w)
+
+
 def describe(spec: dict, what: str) -> str:
     """{'color': 'jaune', 'size': 'grand'} -> « le grand cube jaune » (pour expliquer, pas pour décider)."""
     if spec.get("unknown"):
         return "cet objet" if spec["unknown"] == "objet" else f"l'objet « {spec['unknown']} »"
-    if what == "cube" and spec.get("shape") == "boule":
-        words = ["la"] + ([spec["size"] + "e"] if spec.get("size") else []) + ["boule"] \
-            + ([spec["color"]] if spec.get("color") else [])
-        return " ".join(words + ([SIDE_TXT[spec["side"]].replace("le plus", "la plus")] if spec.get("side") else []))
-    words = ["le"] + ([spec["size"]] if spec.get("size") else []) + [what] + ([spec["color"]] if spec.get("color") else [])
+    fem = what == "cube" and spec.get("shape") == "boule"
+    words = ["la" if fem else "le", noun(spec, what)]
     if spec.get("side"):
-        words.append(SIDE_TXT[spec["side"]] if what == "cube" or spec.get("color") else
-                     {"gauche": "de gauche", "droite": "de droite", "milieu": "du milieu"}[spec["side"]])
+        side = (SIDE_TXT[spec["side"]] if what == "cube" or spec.get("color") else
+                {"gauche": "de gauche", "droite": "de droite", "milieu": "du milieu"}[spec["side"]])
+        words.append(side.replace("le plus", "la plus") if fem else side)
     return " ".join(words)
 
 
@@ -282,10 +296,9 @@ def describe_goal(goal: dict) -> str:
 
 
 def describe_scene(scene: dict) -> str:
-    cubes = ", ".join(f"{c['size']} {c['color']}" + (" (boule)" if c.get("shape") == "boule" else "")
-                      for c in scene["cubes"]) or "aucun"
+    cubes = ", ".join(noun(c) for c in scene["cubes"]) or "aucun"
     trays = ", ".join(t["color"] for t in scene["trays"]) or "aucun"
-    return f"{len(scene['cubes'])} cube(s) ({cubes}) et {len(scene['trays'])} plateau(x) ({trays})"
+    return f"{len(scene['cubes'])} objet(s) ({cubes}) et {len(scene['trays'])} plateau(x) ({trays})"
 
 
 def explain_choice(objs: list[dict], spec: dict, what: str, chosen: dict) -> str:
@@ -523,7 +536,7 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
     # les autres cubes doivent être restés à leur place (2 cm de tolérance de perception)
     bumped = [c for c in scene["cubes"] if c is not target and find_same(final, c, max_dist=0.02) is None]
     others = (f" Les {len(scene['cubes']) - 1} autres objets n'ont pas bougé." if not bumped else
-              f" Attention : {', '.join(c['size'] + ' ' + c['color'] for c in bumped)} a/ont bougé de plus de 2 cm.")
+              f" Attention : {', '.join(noun(c) for c in bumped)} a/ont bougé de plus de 2 cm.")
     if placed:
         ctx.log("vérification", f"réussi : {placed[0]['id']} est dans {tray['id']}"
                                 + (f" ; déplacés par mégarde : {[c['id'] for c in bumped]}" if bumped else ""))

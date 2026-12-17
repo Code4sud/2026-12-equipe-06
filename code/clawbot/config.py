@@ -38,10 +38,15 @@ class Config:
     oreus_asr_timeout: float = 60.0
 
 
+def config_path() -> Path:
+    """Fichier de configuration JSON : IQ_CONFIG, sinon code/config.json (ignoré par git)."""
+    return Path(os.environ.get("IQ_CONFIG") or (ROOT / "config.json"))
+
+
 def load_config() -> Config:
     cfg = Config()
-    path = os.environ.get("IQ_CONFIG") or (ROOT / "config.json")
-    if Path(path).exists():
+    path = config_path()
+    if path.exists():
         for k, v in json.loads(Path(path).read_text(encoding="utf-8")).items():
             if hasattr(cfg, k):
                 setattr(cfg, k, v)
@@ -53,3 +58,17 @@ def load_config() -> Config:
     cfg.runs_dir = os.environ.get("IQ_RUNS_DIR", cfg.runs_dir)  # conteneur : volume de données
     cfg.calibration_file = os.environ.get("IQ_CALIBRATION_FILE", cfg.calibration_file)
     return cfg
+
+
+def save_config(updates: dict, path: Path | None = None) -> None:
+    """Écrit des réglages dans le fichier de configuration JSON, en gardant les autres clés (dont la clé API).
+
+    Écriture atomique (fichier temporaire puis remplacement) : un échec laisse l'ancien fichier intact.
+    """
+    path = Path(path or config_path())
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    data.update(updates)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)

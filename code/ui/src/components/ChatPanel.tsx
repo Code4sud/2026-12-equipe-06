@@ -1,7 +1,6 @@
-import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
-import { SELECTION_MODES, type SelectionMode } from "../lib/selection";
 import { tokenRecap } from "../lib/telemetry";
 import { EVENTS, type ChatMessage, type PlanStep } from "../lib/types";
 import { dictationSupported, useDictation } from "../lib/useDictation";
@@ -15,9 +14,6 @@ interface ChatPanelProps {
   suggestions?: string[];
   /** the agent server can transcribe speech (GET /health): shows the microphone button */
   dictation?: boolean;
-  /** how the agent resolves an instruction that matches several objects */
-  selectionMode: SelectionMode;
-  onSelectionModeChange: (mode: SelectionMode) => void;
 }
 
 function formatElapsed(seconds: number): string {
@@ -33,8 +29,6 @@ export function ChatPanel({
   onSend,
   suggestions = [],
   dictation = false,
-  selectionMode,
-  onSelectionModeChange,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -164,14 +158,14 @@ export function ChatPanel({
               }}
               placeholder={
                 !online
-                  ? "Renseignez l'adresse de la sandbox…"
+                  ? "Hors ligne : vérifiez l'adresse de la sandbox dans les paramètres…"
                   : recording
                     ? "Je vous écoute…"
                     : transcribing
                       ? "Transcription en cours…"
                       : busy
                         ? "L'agent travaille : un nouvel ordre attendra son tour…"
-                        : "Donnez un ordre au bras…"
+                        : "Demandez à ClawBot…"
               }
               disabled={!online}
               aria-label="Consigne pour l'agent"
@@ -228,83 +222,21 @@ export function ChatPanel({
               </svg>
             </button>
           </div>
-          <div className="composer__footer">
-            <SelectionModePicker value={selectionMode} onChange={onSelectionModeChange} />
-            {mic.error ? (
-              <p className="hint hint--error" role="alert">
-                {mic.error}
-              </p>
-            ) : (
-              <p className="hint" role="status">
-                {recording
-                  ? "Enregistrement… cliquez sur ■ pour transcrire, Échap pour annuler"
-                  : transcribing
-                    ? "Transcription de votre message…"
-                    : "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"}
-              </p>
-            )}
-          </div>
+          {mic.error ? (
+            <p className="hint hint--error" role="alert">
+              {mic.error}
+            </p>
+          ) : (
+            <p className="hint" role="status">
+              {recording
+                ? "Enregistrement… cliquez sur ■ pour transcrire, Échap pour annuler"
+                : transcribing
+                  ? "Transcription de votre message…"
+                  : "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"}
+            </p>
+          )}
         </div>
       </div>
-    </div>
-  );
-}
-
-/** Compact two-option switch under the input: how the agent picks among several matching objects. */
-function SelectionModePicker({ value, onChange }: { value: SelectionMode; onChange: (mode: SelectionMode) => void }) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const current = SELECTION_MODES.find((m) => m.id === value) ?? SELECTION_MODES[0];
-  // radio group keyboard pattern: arrows move the choice (and the focus), Tab leaves the group
-  function onKeyDown(e: ReactKeyboardEvent, i: number) {
-    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const next = (i + step + SELECTION_MODES.length) % SELECTION_MODES.length;
-    onChange(SELECTION_MODES[next].id);
-    refs.current[next]?.focus();
-  }
-  return (
-    <div className="modepick">
-      <span className="modepick__label" id="modepick-label">
-        Choix de l'objet
-      </span>
-      <div
-        className="modepick__group"
-        role="radiogroup"
-        aria-labelledby="modepick-label"
-        aria-describedby="modepick-help"
-      >
-        {SELECTION_MODES.map((m, i) => {
-          const on = m.id === value;
-          return (
-            <button
-              key={m.id}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              tabIndex={on ? 0 : -1}
-              className={`modepick__opt ${on ? "modepick__opt--on" : ""} modepick__opt--${m.id}`}
-              onClick={() => onChange(m.id)}
-              onKeyDown={(e) => onKeyDown(e, i)}
-              title={m.help}
-            >
-              {m.id === "bypass" && (
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-                </svg>
-              )}
-              <span className="modepick__long">{m.label}</span>
-              <span className="modepick__short">{m.short}</span>
-            </button>
-          );
-        })}
-      </div>
-      <span id="modepick-help" className="sr-only">
-        {current.help}
-      </span>
     </div>
   );
 }

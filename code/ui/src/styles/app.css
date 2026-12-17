@@ -125,29 +125,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 
 .topbar__spacer { flex: 1; }
 
-.address {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
-.address input {
-  width: 300px;
-  max-width: 38vw;
-  padding: var(--sp-1) var(--sp-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: var(--fs-caption);
-  color: var(--text);
-}
-.address input::placeholder { color: var(--faint); }
-.address input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
 .iconbtn {
   display: inline-flex;
   align-items: center;
@@ -161,6 +138,22 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   cursor: pointer;
 }
 .iconbtn:hover { color: var(--text); border-color: var(--border-strong); }
+/* a character instead of an icon (the documentation "?"): same optical size as the 15px icons */
+.iconbtn--glyph { font-size: var(--fs-body); font-weight: 600; line-height: 1; }
+/* a mode that changes the agent's behaviour (Bypass All) is flagged on the settings button */
+.iconbtn { position: relative; }
+.iconbtn__badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+/* right-hand group of the header: settings, documentation, theme */
+.topbar__actions { display: flex; align-items: center; gap: var(--sp-2); }
 
 /* ---------- connection dot ---------- */
 
@@ -469,50 +462,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 }
 .hint--error { color: var(--bad); }
 
-/* under the input: the object selection mode on the left, the keyboard hint on the right */
-.composer__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2) var(--sp-3);
-  padding-top: var(--sp-2);
-}
-.composer__footer .hint { width: auto; flex: 1 1 auto; padding-top: 0; text-align: right; }
-
-.modepick { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.modepick__label { font-size: var(--fs-caption); color: var(--faint); white-space: nowrap; }
-.modepick__group {
-  display: inline-flex;
-  padding: 2px;
-  gap: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-}
-.modepick__opt {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: 3px var(--sp-3);
-  border: none;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-caption);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-.modepick__opt:hover { color: var(--text); background: var(--surface-2); }
-.modepick__opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* the active mode stays marked without hover; Bypass All takes the accent so it is never on by mistake unnoticed */
-.modepick__opt--on,
-.modepick__opt--on:hover { background: var(--surface-3); color: var(--text); font-weight: 600; }
-.modepick__opt--bypass.modepick__opt--on,
-.modepick__opt--bypass.modepick__opt--on:hover { background: var(--accent); color: var(--accent-fg); }
-.modepick__short { display: none; }
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -717,7 +666,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @media (prefers-reduced-motion: reduce) {
   .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording, .plan__step--doing .plan__mark { animation: none; }
   .plan__bar span { transition: none; }
-  .modepick__opt { transition: none; }
   .layout { transition: none; }
   .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }
 }
@@ -933,8 +881,6 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 }
 
 @media (max-width: 640px) {
-  .address { flex: 1; min-width: 0; }
-  .address input { width: 100%; max-width: none; }
   .statusline span:last-child { display: none; }
   .side { height: 38vh; }
   .side:not(.side--stats) { height: auto; max-height: 38vh; }
@@ -946,9 +892,4 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
     gap: var(--sp-3);
   }
   .stat-axes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-
-  /* small screens: the selector keeps its two options on one line, the keyboard hint gives way */
-  .modepick__long { display: none; }
-  .modepick__short { display: inline; }
-  .composer__footer .hint[role="status"] { display: none; }
 }

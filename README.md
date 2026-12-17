@@ -24,6 +24,14 @@ plan, contrôle la pince avant chaque dépôt et termine par un contrôle final.
 |---|---|---|
 | ![](captures/clawbot-question.jpg) | ![](captures/clawbot-plan.jpg) | ![](captures/clawbot-controle.jpg) |
 
+Dans le champ de saisie, ↑ et ↓ rappellent les consignes déjà envoyées, comme dans un terminal : la consigne
+rappelée se modifie avant d'être renvoyée avec Entrée, et ↓ après la plus récente rend le texte en cours de saisie.
+L'historique (50 consignes, sans doublon ni texte ressemblant à une clé) est gardé par le navigateur.
+Au survol d'une réponse de ClawBot (toujours visible sur écran tactile), une ligne discrète donne l'heure de la
+réponse, les tokens Oreus réellement consommés (entrée et sortie), puis deux estimations signalées comme telles :
+le coût en euros (tarif public de Mistral Small 4 en dollars, converti au taux BCE) et l'énergie (méthode EcoLogits,
+avec son équivalent en électricité). Sans usage rapporté par Oreus, la ligne affiche « non disponible ».
+
 ### Ce que voient les caméras (essai réel sur la sandbox, S2)
 
 « Dépose le grand cube jaune sur le plateau de droite. »

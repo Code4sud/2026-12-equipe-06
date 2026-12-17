@@ -1263,6 +1263,23 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   .stat-bar__fill, .stat-bar__seg, .stat-donut__arc { transition: none; }
 }
 
+/* scene content: colour swatch on the same line as its label and value */
+.stat-row__key { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.stat-row__val { white-space: nowrap; }
+.stat-dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-pill); }
+
+/* sorting progress, 0 to 100 % */
+.sort-progress { display: flex; align-items: center; gap: var(--sp-3); }
+.sort-progress__track {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.sort-progress__fill { height: 100%; background: var(--ok); border-radius: inherit; transition: width 0.3s ease; }
+.sort-progress__pct { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* ---------- responsive ---------- */
 
 @media (max-width: 1040px) {

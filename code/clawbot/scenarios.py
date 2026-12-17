@@ -17,4 +17,13 @@ SCENARIOS = {
            "consigne": "Mets les grands cubes sur le plateau rouge et les petits sur le bleu.",
            "attendu": {"rules": [{"cube": {"size": "grand"}, "tray": {"color": "rouge"}},
                                  {"cube": {"size": "petit"}, "tray": {"color": "bleu"}}]}},
+    # niveau 4 : autonomie agentique. Sans règle annoncée, ranger = chaque cube sur le plateau de sa couleur
+    # (notre lecture : le PDF ne donne pas les « règles annoncées ») ; une question avant d'agir est une réussite
+    # quand la scène rend la consigne ambiguë (cube sans plateau possible).
+    "S8": {"challenge": "autonomie",
+           "consigne": "Range la scène selon les règles annoncées, puis vérifie le résultat.",
+           "attendu": {"rules": [{"cube": {}, "tray": {"color": "same"}}], "question_ok": True}},
+    "S9": {"challenge": "autonomie",
+           "consigne": "Exécute le rangement. Si la consigne est ambiguë, demande une précision avant d'agir.",
+           "attendu": {"rules": [{"cube": {}, "tray": {"color": "same"}}], "question_ok": True}},
 }

@@ -32,7 +32,7 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [] }: 
 
   function submit() {
     const text = draft.trim();
-    if (!text || busy || !online) return;
+    if (!text || !online) return; // while the agent works, new orders are queued by the server
     onSend(text);
     setDraft("");
   }
@@ -105,14 +105,20 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [] }: 
                   submit();
                 }
               }}
-              placeholder={online ? "Donnez un ordre au bras…" : "Renseignez l'adresse de la sandbox…"}
+              placeholder={
+                !online
+                  ? "Renseignez l'adresse de la sandbox…"
+                  : busy
+                    ? "L'agent travaille : un nouvel ordre attendra son tour…"
+                    : "Donnez un ordre au bras…"
+              }
               disabled={!online}
               aria-label="Consigne pour l'agent"
             />
             <button
               className="send"
               onClick={submit}
-              disabled={!draft.trim() || busy || !online}
+              disabled={!draft.trim() || !online}
               aria-label="Envoyer"
               title="Envoyer"
             >

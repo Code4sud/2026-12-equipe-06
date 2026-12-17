@@ -147,7 +147,7 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     from clawbot.config import Config
     from clawbot.server import RunRequest, create_app
 
-    def fake_mission(cfg, consigne, sid=None, seed=None, on_event=None):
+    def fake_mission(cfg, consigne, sid=None, seed=None, on_event=None, **kw):
         on_event({"t": 1.0, "kind": "raisonnement", "msg": "Je replie le bras."})
         on_event({"t": 2.0, "kind": "erreur", "msg": "Traceback (most recent call last):\n  ...\nAPIError: coupure"})
         return {"ok": True, "consigne": consigne, "scenario": sid, "verification": {"ecart_centre_plateau_m": 0.0123}}
@@ -164,7 +164,7 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     assert lines[1]["entry"]["detail"] == "APIError: coupure"  # seule la dernière ligne de la trace
     assert lines[2]["ok"] and "1.2 cm" in lines[2]["verification"]
     with pytest.raises(HTTPException):
-        route["/run"](RunRequest(instruction="x", scenario="S9"))
+        route["/run"](RunRequest(instruction="x", scenario="S99"))
     # commandes : caméra sans mission, scénario = chargement sans consigne
     lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Masque la caméra pince")))).splitlines()]
     assert lines[-1]["ui"] == {"cameras": ["gripper"], "show": False} and lines[-1]["ok"]
@@ -316,3 +316,85 @@ def test_agent_commands():
     for mission in ("Dépose le cube bleu sur le plateau bleu.", "Range les cubes selon leur couleur.",
                     "Mets les grands cubes sur le plateau rouge et les petits sur le bleu."):
         assert parse(mission, sc) is None
+
+
+def test_missions_queue_while_camera_and_rules_answer_at_once(monkeypatch, tmp_path):
+    """Deux missions envoyées d'un coup passent l'une après l'autre ; caméras et règles répondent sans attendre."""
+    import asyncio
+    import json as _json
+    import threading
+    import time as _t
+    import clawbot.run as run_mod
+    from clawbot.config import Config
+    from clawbot.server import RunRequest, create_app
+
+    gate, order = threading.Event(), []
+
+    def slow_mission(cfg, consigne, sid=None, seed=None, on_event=None, session=None, **kw):
+        order.append(("début", consigne))
+        if consigne == "Range la zone de travail":
+            gate.wait(5)
+        order.append(("fin", consigne))
+        return {"ok": True, "consigne": consigne, "scenario": sid, "agent": {"moved": 0}}
+    monkeypatch.setattr(run_mod, "run_mission", slow_mission)
+    app = create_app(Config(runs_dir=str(tmp_path)))
+    route = {r.path: r.endpoint for r in app.routes if hasattr(r, "endpoint")}
+
+    async def body(resp):
+        return [_json.loads(l) for l in "".join([c if isinstance(c, str) else c.decode()
+                                                 async for c in resp.body_iterator]).splitlines()]
+    first = route["/run"](RunRequest(instruction="Range la zone de travail"))
+    _t.sleep(0.2)  # la première mission occupe le bras
+    second = route["/run"](RunRequest(instruction="Range les cubes selon leur couleur."))
+    cam = asyncio.run(body(route["/run"](RunRequest(instruction="Masque la caméra pince"))))
+    rule = asyncio.run(body(route["/run"](RunRequest(instruction="Les grands cubes vont sur le plateau rouge."))))
+    assert cam[-1]["ui"]["show"] is False and "noté" in rule[-1]["verification"]  # immédiats, bras occupé
+    assert order == [("début", "Range la zone de travail")]  # la seconde mission attend
+    gate.set()
+    lines2 = asyncio.run(body(second))
+    asyncio.run(body(first))
+    assert lines2[0]["entry"]["event"] == "queue" and "1 mission" in lines2[0]["entry"]["detail"]
+    assert [o[0] for o in order] == ["début", "fin", "début", "fin"]  # l'une après l'autre, dans l'ordre
+
+
+# ---------------------------------------------------------------- défi 4 : autonomie, en simulation (sans le bras)
+
+def _sim_cfg(tmp_path):
+    from clawbot.config import Config
+    return Config(runs_dir=str(tmp_path), oreus_api_key="")
+
+
+def test_challenge4_parse():
+    from clawbot.challenges import parse as parse_any
+    for t in ("Range la zone de travail et vérifie le résultat.", "Range la scène selon les règles annoncées, puis vérifie le résultat.",
+              "Exécute le rangement. Si la consigne est ambiguë, demande une précision avant d'agir.", "Remets tout en ordre"):
+        assert parse_any(t) == {"action": "tidy"}, t
+    assert parse_any("Les grands cubes vont sur le plateau rouge.") == {
+        "action": "announce", "rules": [{"cube": {"size": "grand"}, "tray": {"color": "rouge"}}]}
+    assert parse_any("Oublie les règles")["action"] == "forget"
+    assert parse_any("C'est quoi les règles ?")["action"] == "rules"
+    assert parse_any("Range les petits cubes par couleur, sauf le bleu le plus à droite qui va sur le plateau jaune.")["rules"][0] == \
+        {"cube": {"size": "petit", "color": "bleu", "side": "droite"}, "tray": {"color": "jaune"}}
+
+
+def test_challenge4_conversation_rule_question_answer(tmp_path):
+    """Règle annoncée -> rangement -> question (cube sans plateau) -> réponse -> rangement vérifié."""
+    import random
+    from clawbot import dryrun
+    scene = dryrun.random_scene(random.Random(4), n_cubes=(5, 6), orphan=True)
+    t0, t1 = scene["trays"][0]["color"], scene["trays"][1]["color"]
+    msgs = [f"Les grands cubes vont sur le plateau {t0}.", "Range la zone de travail et vérifie le résultat.",
+            f"Mets-les sur le plateau {t1}."]
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), msgs[:2], scene, seed=4, oreus=False, run_dir=tmp_path / "a")
+    assert "noté" in reps[0]["reponse"]
+    assert reps[1]["question"] and ctx.stats["saisies"] == 0  # la question vient AVANT d'agir
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), msgs, scene, seed=4, oreus=False, run_dir=tmp_path / "b")
+    assert reps[2]["ok"] and reps[2]["agent"]["checks"] and ctx.stats["depots"] > 0
+
+
+def test_challenge4_bench_no_false_success(tmp_path):
+    """Sur des scènes tirées au hasard et avec des aléas, l'agent range tout ou reconnaît son échec, jamais l'inverse."""
+    from clawbot import dryrun
+    report = dryrun.bench(_sim_cfg(tmp_path), n=4, oreus=False, noise=dryrun.Noise(0.3, 0.016, 0.2))
+    rows = [l.split("|") for l in report.splitlines() if l.startswith("| ") and "/" in l.split("|")[2]]
+    assert rows and all(r[5].strip() == "0" for r in rows)  # colonne « succès annoncé à tort »

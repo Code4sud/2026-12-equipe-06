@@ -34,8 +34,11 @@ from PIL import Image
 from pydantic import BaseModel
 
 from . import commands
+from .challenges import autonomie
+from .challenges.manipulation import Ambiguity
 from .config import Config
 from .scenarios import SCENARIOS
+from .session import Session
 
 UI_DIST = Path(__file__).resolve().parent.parent / "ui" / "dist"
 
@@ -63,6 +66,8 @@ def to_entry(e: dict) -> dict:
 def verdict(report: dict) -> str:
     if report.get("question"):
         return report["question"]
+    if report.get("reponse"):
+        return report["reponse"]
     if report.get("consigne") is None:
         return f"Scénario {report['scenario']} chargé : {report.get('scene', 'scène observée')}."
     if not report["ok"]:
@@ -131,11 +136,32 @@ class Relay:
         return Response(body, status_code=status, media_type=ctype, headers={"Cache-Control": "no-store"})
 
 
-def create_app(cfg: Config) -> FastAPI:
+def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
+    """dry_run : missions jouées sur une scène simulée (dryrun.py), sans jamais appeler la sandbox."""
     app = FastAPI(title="ClawBot")
-    lock = threading.Lock()  # un seul bras : une mission à la fois
+    sim = {}
+    if dry_run:
+        import random
+        from . import dryrun
+        sim = {"scene": dryrun.random_scene(random.Random(0), orphan=True), "rng": random.Random(0)}
     relay = Relay()
+    session = Session()  # règles annoncées et question en attente, communes à tous les clients (un seul bras)
     current = {"sid": None}  # dernier scénario chargé, pour « recharge le scénario »
+    # un seul bras : les missions passent une par une, dans l'ordre d'arrivée, par un fil d'exécution unique
+    missions: queue.Queue = queue.Queue()
+    running = {"n": 0}
+
+    def worker():
+        while True:
+            job = missions.get()
+            running["n"] = 1
+            try:
+                job()
+            finally:
+                running["n"] = 0
+                missions.task_done()
+
+    threading.Thread(target=worker, daemon=True, name="clawbot-missions").start()
 
     def reply(text: str, ok: bool = True, question: str | None = None, ui: dict | None = None,
               detail: str | None = None) -> StreamingResponse:
@@ -147,28 +173,37 @@ def create_app(cfg: Config) -> FastAPI:
                                  media_type="application/x-ndjson")
 
     def stream(robot_url: str | None, **mission) -> StreamingResponse:
-        if not lock.acquire(blocking=False):
-            raise HTTPException(409, "une mission est déjà en cours")
+        """Met la mission dans la file du bras et suit son déroulement ; si le bras travaille, elle attend son tour."""
         run_cfg = dataclasses.replace(cfg, api_url=(robot_url or cfg.api_url).rstrip("/"))
         q: queue.Queue = queue.Queue()
+        ahead = missions.qsize() + running["n"]
+        if ahead:
+            q.put({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "queue",
+                                            "detail": f"Le bras est occupé : mission en file d'attente, "
+                                                      f"{ahead} mission(s) avant celle-ci."}})
 
         def job():
             from .run import run_mission
             if mission.get("sid"):
                 current["sid"] = mission["sid"]
+            if ahead:
+                q.put({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "queue",
+                                                "detail": "C'est mon tour : je commence."}})
             try:
-                report = run_mission(run_cfg, on_event=lambda e: q.put({"type": "log", "entry": to_entry(e)}),
-                                     **mission)
+                on_event = lambda e: q.put({"type": "log", "entry": to_entry(e)})  # noqa: E731
+                if dry_run:
+                    report = simulate(run_cfg, on_event, **mission)
+                else:
+                    report = run_mission(run_cfg, on_event=on_event, session=session, **mission)
                 q.put({"type": "result", "ok": report["ok"], "question": report.get("question"),
                        "verification": verdict(report), "steps": [], "log": [], "report": report})
             except Exception as e:  # run_mission rattrape déjà les erreurs de mission : ceci est un bug
                 q.put({"type": "result", "ok": False, "question": None, "verification": None, "steps": [],
                        "log": [], "error": f"{type(e).__name__}: {e}"})
             finally:
-                lock.release()
                 q.put(None)
 
-        threading.Thread(target=job, daemon=True).start()
+        missions.put(job)
 
         def lines():
             while (item := q.get()) is not None:
@@ -178,14 +213,23 @@ def create_app(cfg: Config) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "robot_url": cfg.api_url, "busy": lock.locked(),
+        return {"status": "ok", "robot_url": cfg.api_url, "busy": bool(running["n"]), "queue": missions.qsize(),
                 "scenarios": [{"id": k, "consigne": v["consigne"]} for k, v in sorted(SCENARIOS.items())]}
 
     @app.post("/run")
     def run(req: RunRequest):
+        """Commande immédiate (caméras, règles, question) ou mission du bras (mise en file si le bras travaille)."""
         if req.scenario and req.scenario not in SCENARIOS:
             raise HTTPException(404, "scénario inconnu")
         cmd = None if req.scenario else commands.parse(req.instruction, sorted(SCENARIOS), current["sid"])
+        if cmd is None and not req.scenario:
+            try:  # retenir, oublier, rappeler des règles : tout de suite, sans attendre le bras
+                memo = autonomie.parse(req.instruction)
+            except Ambiguity as e:
+                return reply(str(e), ok=False, question=str(e))
+            if memo and memo["action"] in autonomie.MEMORY:
+                text = autonomie.remember(memo, session)
+                return reply(text, detail=f"mémoire des règles : {autonomie.describe_goal(memo)}")
         if cmd is None:
             return stream(req.robot_url, consigne=req.instruction, sid=req.scenario, seed=req.seed)
         if cmd["cmd"] == "question":
@@ -199,18 +243,44 @@ def create_app(cfg: Config) -> FastAPI:
                          detail=f"commande d'affichage : {cmd['cameras']} -> {'visible' if cmd['show'] else 'masquée'}")
         return stream(req.robot_url, consigne=None, sid=cmd["id"], seed=req.seed)  # charger un scénario
 
+    def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None) -> dict:
+        import random
+        from . import dryrun
+        from .run import run_mission
+        if sid:  # « charger un scénario » en simulation : une nouvelle scène tirée au hasard
+            sim["scene"] = dryrun.random_scene(random.Random(seed), orphan=sim["rng"].random() < 0.5)
+        run_dir = Path(run_cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-simulation"
+        ctx = dryrun.SimContext(run_cfg, run_dir, sim["scene"], sim["rng"], on_event=on_event, session=session,
+                                pace=1.5)
+        sim["ctx"] = ctx
+        try:
+            return run_mission(run_cfg, consigne, ctx=ctx)
+        finally:
+            sim["scene"] = ctx.sim
+
     @app.get("/robot-state")
     def robot_state(robot_url: str):  # la sandbox répond parfois en plusieurs secondes : relais partagé
+        if dry_run:
+            return {"so101f": {"status": {"connected": True, "mode": "simulation"}, "move": {"data": {"moving": False}}}}
         return relay.get(f"{sandbox(robot_url)}/state/robot")
 
     @app.get("/camera/{name}")
     def camera(name: str, robot_url: str):
         if name not in ("top", "gripper"):
             raise HTTPException(404, "caméra inconnue")
+        if dry_run:
+            if name == "gripper":
+                raise HTTPException(404, "pas de caméra de pince en simulation")
+            from . import dryrun
+            live = sim.get("ctx")
+            return Response(dryrun.render(live.sim if live else sim["scene"]), media_type="image/png",
+                            headers={"Cache-Control": "no-store"})
         return relay.get(f"{sandbox(robot_url)}/image/{name}/rgb")
 
     @app.get("/depth-preview")
     def depth_preview(robot_url: str):
+        if dry_run:
+            raise HTTPException(404, "pas de profondeur en simulation")
         return relay.get(f"{sandbox(robot_url)}/image/top/depth", render=render_depth_png)
 
     @app.get("/{path:path}")
@@ -227,7 +297,8 @@ def create_app(cfg: Config) -> FastAPI:
     return app
 
 
-def serve(cfg: Config, port: int, host: str = "127.0.0.1") -> None:
+def serve(cfg: Config, port: int, host: str = "127.0.0.1", dry_run: bool = False) -> None:
     Path(cfg.runs_dir).mkdir(parents=True, exist_ok=True)
-    print(f"Interface ClawBot sur http://{host}:{port} (sandbox : {cfg.api_url})", flush=True)
-    uvicorn.run(create_app(cfg), host=host, port=port, log_level="warning")
+    where = "SIMULATION, la sandbox n'est pas appelée" if dry_run else f"sandbox : {cfg.api_url}"
+    print(f"Interface ClawBot sur http://{host}:{port} ({where})", flush=True)
+    uvicorn.run(create_app(cfg, dry_run), host=host, port=port, log_level="warning")

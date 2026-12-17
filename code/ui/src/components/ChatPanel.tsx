@@ -3,7 +3,7 @@ import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
 import { SELECTION_MODES, type SelectionMode } from "../lib/selection";
 import { tokenRecap } from "../lib/telemetry";
-import { EVENTS, type ChatMessage } from "../lib/types";
+import { EVENTS, type ChatMessage, type PlanStep } from "../lib/types";
 import { dictationSupported, useDictation } from "../lib/useDictation";
 
 interface ChatPanelProps {
@@ -309,13 +309,52 @@ function SelectionModePicker({ value, onChange }: { value: SelectionMode; onChan
   );
 }
 
+const STEP_STATE: Record<PlanStep["state"], string> = {
+  todo: "à faire",
+  doing: "en cours",
+  done: "fait",
+  failed: "échec",
+  skipped: "abandonné",
+};
+
+/** The agent's action plan for this mission: each step ticked as the arm goes, with the share done. */
+function ActionPlan({ steps }: { steps: PlanStep[] }) {
+  const done = steps.filter((s) => s.state === "done").length;
+  const pct = Math.round((100 * done) / steps.length);
+  return (
+    <section className="plan" aria-label="Plan d'action">
+      <div className="plan__head">
+        <span>Plan d'action</span>
+        <span className="plan__count">
+          {done}/{steps.length}
+        </span>
+      </div>
+      <ol className="plan__list">
+        {steps.map((s, i) => (
+          <li key={i} className={`plan__step plan__step--${s.state}`} aria-current={s.state === "doing" ? "step" : undefined}>
+            <span className="plan__mark" aria-hidden="true">
+              {s.state === "done" ? "✓" : s.state === "failed" ? "✕" : s.state === "skipped" ? "–" : ""}
+            </span>
+            <span className="plan__label">{s.label}</span>
+            <span className="sr-only"> ({STEP_STATE[s.state]})</span>
+          </li>
+        ))}
+      </ol>
+      <div className="plan__bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Avancement">
+        <span style={{ width: `${pct}%` }} />
+      </div>
+    </section>
+  );
+}
+
 function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const log = message.log ?? [];
   // the reasoning is the explanation itself: always shown, as it arrives;
   // perception, commands and checks stay one click away
   const reasoning = log.filter((e) => e.event === "reasoning");
-  const technical = log.filter((e) => e.event !== "reasoning");
+  const technical = log.filter((e) => e.event !== "reasoning" && e.event !== "steps");
+  const plan = log.findLast((e) => e.event === "steps")?.steps;
   const last = log[log.length - 1];
   const textClass = message.kind ? `msg__text msg__text--${message.kind}` : "msg__text";
 
@@ -324,6 +363,8 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
       <div className="msg__agent">
         <Logo size={24} />
         <div className="msg__body">
+          {plan && plan.length > 0 && <ActionPlan steps={plan} />}
+
           {reasoning.length > 0 && (
             <ol className="thoughts" aria-live="polite">
               {reasoning.map((e, i) => (

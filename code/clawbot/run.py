@@ -30,6 +30,7 @@ class Context:
         self.dir = run_dir
         run_dir.mkdir(parents=True, exist_ok=True)
         self.events: list[dict] = []
+        self.steps: list[dict] = []  # plan d'action : {"label", "state"} (voir step())
         self.n_obs = 0
         self.oreus = None
         if cfg.oreus_api_key:  # même client HTTP que la sandbox : appels journalisés dans api.jsonl, retries sur 5xx
@@ -118,6 +119,34 @@ class Context:
     def think(self, msg: str) -> None:
         """Raisonnement de l'agent, en clair, au moment où il décide."""
         self.log("raisonnement", msg)
+
+    # plan d'action montré à l'opérateur : une liste d'étapes cochées au fil de la mission
+    STEP_STATES = ("todo", "doing", "done", "failed", "skipped")
+
+    def plan_steps(self, *labels: str) -> None:
+        """Ajoute des étapes à faire à la fin du plan d'action."""
+        self.steps += [{"label": label, "state": "todo"} for label in labels]
+        self.publish_steps()
+
+    def step(self, label: str, state: str = "doing") -> None:
+        """Passe la première étape encore ouverte de ce libellé à `state` ; l'étape en cours, si c'en est une autre,
+        est cochée. Une étape absente (reprise après un échec) est insérée après la dernière étape entamée."""
+        assert state in self.STEP_STATES, state
+        target = next((s for s in self.steps if s["label"] == label and s["state"] in ("todo", "doing")), None)
+        if target is None:
+            at = max((i + 1 for i, s in enumerate(self.steps) if s["state"] != "todo"), default=0)
+            target = {"label": label, "state": "todo"}
+            self.steps.insert(at, target)
+        for s in self.steps:
+            if s is not target and s["state"] == "doing":
+                s["state"] = "done"
+        target["state"] = state
+        self.publish_steps()
+
+    def publish_steps(self) -> None:
+        done = sum(s["state"] == "done" for s in self.steps)
+        self.log("étapes", f"plan d'action : {done}/{len(self.steps)} étapes faites",
+                 steps=[dict(s) for s in self.steps])
 
     # gestes du bras : passés par le contexte pour qu'une simulation (dryrun.py) puisse les remplacer
     def pick(self, cube: dict, max_attempts: int = 3):
@@ -266,6 +295,10 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
             ctx.think(reply)
             report.update(ok=True, reponse=reply)
         else:
+            if goal is not None:  # mission du bras : le plan d'action s'affiche, les gestes s'y ajoutent une fois planifiés
+                ctx.plan_steps("Comprendre la consigne", "Observer la scène", "Identifier les objets et planifier")
+                ctx.step("Comprendre la consigne", "done")
+                ctx.step("Observer la scène")
             ctx.think("Je replie le bras sur le côté pour qu'il ne masque pas la table à la caméra du dessus.")
             ctx.park()
             initial = ctx.observe_stable("scène de référence")
@@ -273,6 +306,7 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
             if goal is None:
                 report.update(ok=True, scene=describe_scene(initial))
             else:
+                ctx.step("Identifier les objets et planifier")
                 result = challenges.solve(ctx, goal, initial)
                 report["agent"] = {k: v for k, v in result.items() if k in ("ok", "cause", "moved", "checks")}
                 if sc and consigne == sc["consigne"]:
@@ -302,6 +336,13 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     except Exception as e:
         report.update(ok=False, cause=f"{type(e).__name__}: {str(e)[:200]}")
         ctx.log("erreur", traceback.format_exc())
+    if ctx.steps:  # fin de mission : l'étape en cours est faite, ou c'est là que la mission s'est arrêtée ;
+        for s in ctx.steps:  # après une réussite, ce qui restait à faire s'est révélé inutile
+            if s["state"] == "doing":
+                s["state"] = "done" if report["ok"] else "failed"
+            elif s["state"] == "todo" and report["ok"]:
+                s["state"] = "skipped"
+        ctx.publish_steps()
     report["duree_s"] = round(time.time() - t0, 1)
     report["etat_robot_lisible"] = ctx.robot.state_ok
     (run_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")

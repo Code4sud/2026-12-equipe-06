@@ -336,6 +336,15 @@ def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
     return q
 
 
+def move_steps(cube: dict, tray: dict | None = None) -> list[str]:
+    """Libellés du plan d'action pour un objet : saisir, puis, s'il y a un plateau, le déplacer et le poser."""
+    c = describe(cube, "cube")
+    if tray is None:
+        return [f"Saisir {c}"]
+    t = describe(tray, "plateau")
+    return [f"Saisir {c}", f"Déplacer {c} vers {t}", f"Poser {c} dans {t}"]
+
+
 def the(obj: dict) -> str:
     """« le cube » ou « la boule », pour les messages de l'agent."""
     return "la boule" if obj.get("shape") == "boule" else "le cube"
@@ -463,19 +472,28 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
         session.focus = dict(cube)
 
     target = cube
+    steps = move_steps(cube, tray)
+    ctx.plan_steps(*steps, "Vérifier le résultat")
     for transport in (1, 2):
+        ctx.step(steps[0])
         cube, _, cause = ctx.pick(cube, max_attempts)
         if cube is None:
+            ctx.step(steps[0], "failed")
             return {"ok": False, "cause": cause}
         if goal["action"] == "take":
+            ctx.step("Vérifier le résultat")
             ctx.think(f"Contrôle final : la caméra de la pince confirme que je tiens {the(cube)}, bras levé. La consigne "
                       f"demandait seulement de {the(cube)[:2]} prendre : c'est fait, je le garde en main.")
             return {"ok": True, "cube": cube}
         ctx.think(f"Je transporte {the(cube)} au-dessus de {tray['id']} ; avant d'ouvrir je vérifie à la caméra de pince "
                   f"que je {the(cube)[:2]} tiens toujours, puis je {the(cube)[:2]} pose à {RELEASE_GAP * 1000:.0f} mm du fond et je replie le bras "
                   f"pour que la caméra du dessus voie le résultat.")
+        ctx.step(steps[1])
         if ctx.drop(cube, tray):
+            ctx.step(steps[2], "done")
             break
+        ctx.step(steps[1], "failed")
+        ctx.step("Retrouver l'objet tombé")
         ctx.park()
         fallen = ctx.observe_stable("après la chute du cube en transport")
         # le cube tombé est celui de même sorte qui n'est plus à une place connue ; le plus proche du plateau
@@ -487,6 +505,7 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
         ctx.think(f"Je retrouve {the(cube)} au sol en ({cube['xyz'][0]:.3f}, {cube['xyz'][1]:.3f}) : je le reprends.")
     else:
         return {"ok": False, "cause": "le cube a glissé de la pince pendant le transport"}
+    ctx.step("Vérifier le résultat")
     ctx.park()
     final = ctx.observe("contrôle final")
     tx, ty = tray["xyz"][:2]

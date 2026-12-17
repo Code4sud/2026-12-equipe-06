@@ -16,7 +16,7 @@ import re
 import numpy as np
 
 from ..perception import point_in_tray
-from .manipulation import ALLOWED, OBJ_ONLY, Ambiguity, NotFound, canon, describe, find_same, fits, same_sort, select
+from .manipulation import ALLOWED, OBJ_ONLY, Ambiguity, NotFound, canon, describe, find_same, fits, move_steps, same_sort, select
 
 SAME = "same"  # destination « plateau de même couleur que le cube »
 KEEP = "keep"  # destination « ne pas bouger » (réponse « laisse-le » à une question de l'agent)
@@ -268,6 +268,7 @@ def solve(ctx, goal: dict, scene: dict, rounds: int = 3) -> dict:
         ctx.think("Rien à déplacer : la scène respecte déjà la consigne.")
         return {"ok": True, "moved": 0, "checks": []}
     plan = _order(todo)
+    ctx.plan_steps(*[s for c, t in plan for s in move_steps(c, t)], "Vérifier le résultat")
     ctx.log("plan", "plan : " + " ; ".join(f"{i}. {c['id']} -> {t['id']}" for i, (c, t) in enumerate(plan, 1)))
     ctx.think(f"Mon plan, en {len(plan)} déplacement(s), du cube le plus proche du bras au plus lointain : "
               + " ; ".join(f"{i}. {name(c)} vers {t['id']}" for i, (c, t) in enumerate(plan, 1))
@@ -279,6 +280,7 @@ def solve(ctx, goal: dict, scene: dict, rounds: int = 3) -> dict:
         scene, step, n_moved, fails = _execute(ctx, rules, scene, step, n_total)
         moved += n_moved
         failures += fails
+        ctx.step("Vérifier le résultat")
         ctx.park()
         final = ctx.observe("contrôle final" if rnd == 1 else f"contrôle final (passage {rnd})")
         check = evaluate({"rules": goal["rules"]}, initial, final)  # règles d'origine : « le plus à droite » au départ
@@ -290,6 +292,7 @@ def solve(ctx, goal: dict, scene: dict, rounds: int = 3) -> dict:
         if check["ok"]:
             return {"ok": True, "moved": moved, "checks": check["presents"]}
         if rnd < rounds:
+            ctx.step("Vérifier le résultat", "failed")  # la reprise ajoute ses gestes et un nouveau contrôle
             ctx.think("Le résultat n'est pas complet : je reprends les cubes manquants, y compris ceux que je "
                       "n'avais pas réussi à saisir.")
             scene = final
@@ -324,8 +327,13 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tu
                                         if expected > 1 else ", au centre.")))
         pinned = [r for r in rules if "at" in r["cube"] and _matches(cube, r["cube"], scene["cubes"])]
         slipped = None
+        grab, carry, put = move_steps(cube, tray)
+        ctx.step(grab)
         held, angle, cause = ctx.pick(cube)
         if held is None:
+            ctx.step(grab, "failed")
+            ctx.step(carry, "skipped")
+            ctx.step(put, "skipped")
             ctx.think(f"Je mets ce cube de côté ({cause}) et je passe au suivant.")
             blocked.append(cube["xyz"][:2])
             failures.append(f"{cube['id']} : {cause}")
@@ -333,7 +341,9 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tu
             release = min(cfg.gripper_open, (angle or cfg.gripper_open) + RELEASE_EXTRA)
             ctx.think(f"Je le pose dans {tray['id']} et j'ouvre la pince à {release:.0f}° seulement, "
                       f"pour ne pas heurter les cubes voisins.")
+            ctx.step(carry)
             if ctx.drop(held, tray, slot, release):
+                ctx.step(put, "done")
                 for r in pinned:  # le cube épinglé est désormais à son emplacement de dépôt
                     r["cube"]["at"] = list(slot)
                 moved += 1
@@ -342,6 +352,9 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tu
                 continue  # pas d'incident : cube suivant, sans repasser par la caméra
             # tombé en route : la nouvelle perception ci-dessous le remet dans les cubes à ranger
             slipped = held
+            ctx.step(carry, "failed")
+            ctx.step(put, "skipped")
+        ctx.step("Observer à nouveau la scène")
         ctx.park()
         new = ctx.observe_stable(f"après l'incident de l'étape {step}")
         if slipped and pinned:  # le cube épinglé est le cube de même sorte apparu là où il n'y avait rien

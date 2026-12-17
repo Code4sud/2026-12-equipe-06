@@ -568,3 +568,20 @@ def test_unknown_object_parse_and_typed_answer():
     goal = {"action": "place", "cube": {"unknown": "stylo"}, "tray": {"color": "bleu"}}
     assert precise(goal, "cube", "celui de gauche")["cube"] == {"side": "gauche"}
     assert precise(goal, "cube", "Prends le cube bleu") is None  # nouvelle consigne, pas une réponse
+
+
+def test_action_plan_is_listed_then_checked(tmp_path):
+    """Tri multi-objets : le plan d'action liste saisir/déplacer/poser par cube, puis tout est coché à la fin."""
+    import random
+    from clawbot import dryrun
+    scene = dryrun.random_scene(random.Random(4), n_cubes=(3, 4))
+    events = []
+    reps, _ = dryrun.conversation(_sim_cfg(tmp_path), ["Range les cubes sur les plateaux de même couleur."], scene,
+                                  seed=4, oreus=False, run_dir=tmp_path / "a", on_event=events.append)
+    plans = [e["steps"] for e in events if e["kind"] == "étapes"]
+    first_moves = next(p for p in plans if any(s["label"].startswith("Saisir") for s in p))
+    assert [s["label"] for s in first_moves[:3]] == ["Comprendre la consigne", "Observer la scène",
+                                                     "Identifier les objets et planifier"]
+    assert first_moves[-1]["label"] == "Vérifier le résultat" and len(first_moves) % 3 == 1
+    assert any(s["state"] == "doing" for p in plans[1:-1] for s in p)  # coché au fil de l'eau, pas seulement à la fin
+    assert reps[0]["ok"] and {s["state"] for s in plans[-1]} <= {"done", "skipped"}

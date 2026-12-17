@@ -296,6 +296,42 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .suggestions--choices { justify-content: flex-start; margin-top: var(--sp-2); }
 .suggestions--choices .suggestion { color: var(--text); }
 
+/* ---------- action plan ---------- */
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+.plan__head { display: flex; justify-content: space-between; font-size: var(--fs-caption); font-weight: 600; }
+.plan__count { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.plan__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-1); }
+.plan__step { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-caption); color: var(--muted); }
+.plan__mark {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+}
+.plan__step--done { color: var(--text); }
+.plan__step--done .plan__mark { background: var(--ok); border-color: var(--ok); color: var(--accent-fg); }
+.plan__step--doing { color: var(--accent); font-weight: 600; }
+.plan__step--doing .plan__mark { border-color: var(--accent); border-top-color: transparent; animation: spin 1s linear infinite; }
+.plan__step--failed { color: var(--bad); }
+.plan__step--failed .plan__mark { background: var(--bad); border-color: var(--bad); color: var(--accent-fg); }
+.plan__step--skipped .plan__label { text-decoration: line-through; }
+.plan__bar { height: 4px; border-radius: var(--radius-pill); background: var(--surface-3); overflow: hidden; }
+.plan__bar span { display: block; height: 100%; background: var(--accent); transition: width 0.3s ease; }
+
 /* ---------- reasoning ---------- */
 
 .reasoning { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -679,7 +715,8 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: translateY(4px) scale(0.99); } }
 @media (prefers-reduced-motion: reduce) {
-  .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
+  .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording, .plan__step--doing .plan__mark { animation: none; }
+  .plan__bar span { transition: none; }
   .modepick__opt { transition: none; }
   .layout { transition: none; }
   .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }

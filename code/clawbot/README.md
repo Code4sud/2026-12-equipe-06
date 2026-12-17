@@ -66,6 +66,11 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
 - si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ; **le message suivant est lu comme la
   réponse** et complète la consigne en attente (« Laisse-le en place », « Mets-les sur le plateau jaune ») ;
+- **object selection mode** (switch under the input, kept for the whole conversation): *Sélection manuelle* (default)
+  keeps the question above when several objects match; *Bypass All* lets the agent pick the object itself from the
+  perceived scene: the user's description first, objects already in a tray excluded, the object designated earlier in
+  the conversation, then the one closest to the gripper. With no eligible object or a tie (< 1 cm), it still asks.
+  The mode is sent with every instruction (`selection_mode` of `POST /run`);
 - **plusieurs ordres d'affilée** : on peut écrire pendant que l'agent travaille. Une mission du bras arrivée pendant
   une autre attend son tour dans une file (« Le bras est occupé : mission en file d'attente, 1 mission(s) avant
   celle-ci »), dans l'ordre d'envoi ; une commande qui ne touche pas au bras (caméras, règles, question) s'exécute

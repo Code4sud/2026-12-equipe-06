@@ -155,6 +155,76 @@ def select(objs: list[dict], spec: dict, what: str) -> dict:
     return cands[0]
 
 
+# object selection modes, chosen in the chat UI and sent with every instruction
+MANUAL, BYPASS = "manual", "bypass"
+SELECTION_MODES = (MANUAL, BYPASS)
+FOCUS_RADIUS = 0.03  # m: an object still within 3 cm of where the user last designated it is that same object
+TIE_MARGIN = 0.01    # m: two candidates closer than 1 cm in distance to the gripper are a tie, not a choice
+
+
+def placed_in(obj: dict, trays: list[dict]) -> dict | None:
+    """The tray the object already sits in, if any (an object in a tray has been placed: it is not to be picked)."""
+    return next((t for t in trays if point_in_tray(obj["xyz"], t)), None)
+
+
+def _dist(obj: dict, ref) -> float:
+    return ((obj["xyz"][0] - ref[0]) ** 2 + (obj["xyz"][1] - ref[1]) ** 2) ** 0.5
+
+
+def resolve(objs: list[dict], spec: dict, what: str, *, trays: list[dict] | None = None, ref_xy=None,
+            focus: dict | None = None, near: str = "de la pince") -> tuple[dict, str]:
+    """Bypass All: picks the object the instruction means without asking, when the scene makes it clear.
+
+    Criteria, in order: the user's description (colour, size, shape, then side), availability (an object already in a
+    tray is excluded when trays are given), the object the user designated earlier in the conversation (focus), then
+    proximity to ref_xy (the gripper for an object to pick; near names it in the explanation). Never an arbitrary
+    choice: with no eligible object it raises NotFound, and when nothing separates the candidates (proximity tie,
+    unknown gripper position) it raises Ambiguity, exactly like select(). Returns (object, one-sentence explanation shown to the user).
+    """
+    plural = what + ("x" if what.endswith("au") else "s")
+    attrs = {k: v for k, v in spec.items() if k in ("color", "size", "shape")}
+    label = describe(attrs, what)[3:] if attrs else plural
+    matching = [o for o in objs if fits(o, attrs)]
+    eligible = [o for o in matching if trays is None or placed_in(o, trays) is None]
+    if matching and not eligible:
+        e = NotFound(f"Tous les {plural} qui correspondent à « {label} » ({len(matching)}) sont déjà posés sur un "
+                     f"plateau : aucun n'est disponible pour cette consigne, je n'agis pas.")
+        e.what, e.options = what, []  # nothing to offer: picking a placed object would undo the user's work
+        raise e
+    # the user's own description first: nothing matches (same answer as Manual Selection), a single eligible
+    # object, or « le plus à gauche »… applied among the eligible objects
+    chosen = None
+    if not eligible or spec.get("side"):
+        chosen = select(eligible or objs, spec, what)
+    elif len(eligible) == 1:
+        chosen = eligible[0]
+    skipped = len(matching) - len(eligible)
+    excl = f", {skipped} déjà posé{'s' if skipped > 1 else ''} sur un plateau" if skipped else ""
+    head = f"Mode Bypass All : {len(matching)} {plural if len(matching) > 1 else what} " \
+           f"correspond{'ent' if len(matching) > 1 else ''} à « {label} »{excl}"
+    if chosen is not None:
+        why = f"la consigne dit « {SIDE_TXT[spec['side']]} »" if spec.get("side") and len(eligible) > 1 else \
+            "c'est le seul disponible"
+        return chosen, f"{head} ; {why} : je prends {chosen['id']}."
+    if focus is not None:
+        again = [o for o in eligible if same_sort(o, focus) and _dist(o, focus["xyz"]) <= FOCUS_RADIUS]
+        if len(again) == 1:
+            return again[0], (f"{head} ; vous avez désigné {again[0]['id']} plus tôt dans la conversation et il est "
+                              f"toujours à sa place : je reprends celui-là.")
+    ranked = sorted(eligible, key=lambda o: _dist(o, ref_xy)) if ref_xy is not None else []
+    if len(ranked) >= 2 and _dist(ranked[1], ref_xy) - _dist(ranked[0], ref_xy) >= TIE_MARGIN:
+        best, second = ranked[0], ranked[1]
+        return best, (f"{head} ; je choisis sans vous demander {best['id']}, le plus proche {near} "
+                      f"({_dist(best, ref_xy) * 100:.1f} cm contre {_dist(second, ref_xy) * 100:.1f} cm pour le suivant).")
+    tied = ranked[:2] if ranked else eligible
+    why = f"je ne connais pas la position {near}" if ref_xy is None else \
+        f"{tied[0]['id']} et {tied[1]['id']} sont à la même distance {near} (moins de {TIE_MARGIN * 100:.0f} cm d'écart)"
+    e = Ambiguity(f"Mode Bypass All : {len(eligible)} {plural} disponibles correspondent à « {label} » et rien ne "
+                  f"permet d'en choisir un sûrement ({why}) : lequel ?")
+    e.what, e.options = what, options(eligible, eligible, what)
+    raise e
+
+
 def precise(goal: dict, key: str, answer: str) -> dict | None:
     """Réponse tapée à « lequel ? » (« celui de gauche », « le grand rouge ») -> objectif précisé ;
     None si le message est une nouvelle consigne ou ne désigne rien."""
@@ -370,12 +440,27 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
                       f"au milieu, le grand, le rouge…).")
         e.what, e.options = "cube", options(cands, scene["cubes"], "cube")
         raise e
-    cube = select(scene["cubes"], goal["cube"], "cube")
-    tray = select(scene["trays"], goal["tray"], "plateau") if goal["action"] == "place" else None
-    ctx.log("décision", f"cube visé : {cube['id']} en {cube['xyz']}" + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))
-    ctx.think(explain_choice(scene["cubes"], goal["cube"], "cube", cube))
-    if tray:
-        ctx.think(explain_choice(scene["trays"], goal["tray"], "plateau", tray))
+    session = getattr(ctx, "session", None)
+    if getattr(ctx, "selection_mode", MANUAL) == BYPASS:
+        # Bypass All: the agent settles an ambiguous reference itself from the perceived scene, or still asks
+        cube, why_cube = resolve(scene["cubes"], goal["cube"], "cube", trays=scene["trays"],
+                                 ref_xy=ctx.gripper_xy(), focus=getattr(session, "focus", None))
+        tray, why_tray = resolve(scene["trays"], goal["tray"], "plateau", ref_xy=cube["xyz"][:2],
+                                 near=f"de {cube['id']}") if goal["action"] == "place" else (None, None)
+        ctx.log("décision", f"mode Bypass All : cube visé : {cube['id']} en {cube['xyz']}"
+                + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))
+        ctx.think(why_cube)
+        if tray:
+            ctx.think(why_tray)
+    else:
+        cube = select(scene["cubes"], goal["cube"], "cube")
+        tray = select(scene["trays"], goal["tray"], "plateau") if goal["action"] == "place" else None
+        ctx.log("décision", f"cube visé : {cube['id']} en {cube['xyz']}" + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))
+        ctx.think(explain_choice(scene["cubes"], goal["cube"], "cube", cube))
+        if tray:
+            ctx.think(explain_choice(scene["trays"], goal["tray"], "plateau", tray))
+    if session is not None:  # conversation context: the object the user's instruction last designated
+        session.focus = dict(cube)
 
     target = cube
     for transport in (1, 2):

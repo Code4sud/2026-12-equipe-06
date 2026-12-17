@@ -429,6 +429,62 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 }
 .hint--error { color: var(--bad); }
 
+/* under the input: the object selection mode on the left, the keyboard hint on the right */
+.composer__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  padding-top: var(--sp-2);
+}
+.composer__footer .hint { width: auto; flex: 1 1 auto; padding-top: 0; text-align: right; }
+
+.modepick { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.modepick__label { font-size: var(--fs-caption); color: var(--faint); white-space: nowrap; }
+.modepick__group {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+}
+.modepick__opt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 3px var(--sp-3);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.modepick__opt:hover { color: var(--text); background: var(--surface-2); }
+.modepick__opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* the active mode stays marked without hover; Bypass All takes the accent so it is never on by mistake unnoticed */
+.modepick__opt--on,
+.modepick__opt--on:hover { background: var(--surface-3); color: var(--text); font-weight: 600; }
+.modepick__opt--bypass.modepick__opt--on,
+.modepick__opt--bypass.modepick__opt--on:hover { background: var(--accent); color: var(--accent-fg); }
+.modepick__short { display: none; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---------- side panel ---------- */
 
 .side {
@@ -626,6 +682,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @keyframes modal-in { from { opacity: 0; transform: translateY(4px) scale(0.99); } }
 @media (prefers-reduced-motion: reduce) {
   .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
+  .modepick__opt { transition: none; }
   .layout { transition: none; }
   .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }
 }
@@ -843,4 +900,9 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
     gap: var(--sp-3);
   }
   .stat-axes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  /* small screens: the selector keeps its two options on one line, the keyboard hint gives way */
+  .modepick__long { display: none; }
+  .modepick__short { display: inline; }
+  .composer__footer .hint[role="status"] { display: none; }
 }

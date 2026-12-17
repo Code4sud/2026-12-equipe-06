@@ -3,7 +3,9 @@ import { Logo } from "./charte/Logo";
 import { CameraFeed } from "./components/CameraFeed";
 import { CameraModal, type CameraTarget } from "./components/CameraModal";
 import { ChatPanel } from "./components/ChatPanel";
+import { InfoTip } from "./components/InfoTip";
 import { StatsPanel } from "./components/StatsPanel";
+import { DEFAULT_SELECTION_MODE, runRequest, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 
@@ -61,6 +63,9 @@ export default function App() {
   const [dictation, setDictation] = useState(false);
   // visible camera feeds, toggled by asking the agent ("Masque la caméra pince"); a hidden feed is not fetched
   const [cameras, setCameras] = useState<CameraId[]>(initialCameras);
+  // object selection mode, kept for the whole conversation until the operator changes it (a reload starts a new
+  // conversation, back to the default Manual Selection)
+  const [selectionMode, setSelectionMode] = useState<SelectionMode>(DEFAULT_SELECTION_MODE);
 
   // the agent server knows its sandbox address and the loadable scenarios
   useEffect(() => {
@@ -221,9 +226,9 @@ export default function App() {
   const send = useCallback(
     (text: string) => {
       setMessages((prev) => [...prev, { id: nextMessageId++, role: "user", text }]);
-      return stream("/run", { instruction: text, robot_url: robotUrl });
+      return stream("/run", runRequest(text, robotUrl, selectionMode));
     },
-    [robotUrl, stream],
+    [robotUrl, selectionMode, stream],
   );
 
   // examples: each scenario's instruction, plus the agent's own commands (load a scenario, toggle a camera)
@@ -250,6 +255,7 @@ export default function App() {
         <div className="brand">
           <Logo size={26} />
           <span className="brand__name">ClawBot</span>
+          <InfoTip />
         </div>
         <span className="brand__tag">Agent de manipulation robotique</span>
 
@@ -299,6 +305,8 @@ export default function App() {
           onSend={send}
           suggestions={suggestions}
           dictation={dictation}
+          selectionMode={selectionMode}
+          onSelectionModeChange={setSelectionMode}
         />
 
         <aside className={`side ${statsOpen ? "side--stats" : ""}`}>

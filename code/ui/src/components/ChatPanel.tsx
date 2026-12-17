@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "../charte/Logo";
+import { joinTranscript } from "../lib/audio";
 import { EVENTS, type ChatMessage } from "../lib/types";
+import { dictationSupported, useDictation } from "../lib/useDictation";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
@@ -9,13 +11,46 @@ interface ChatPanelProps {
   onSend: (text: string) => void;
   /** example instructions shown on the welcome screen (click to edit) */
   suggestions?: string[];
+  /** the agent server can transcribe speech (GET /health): shows the microphone button */
+  dictation?: boolean;
+}
+
+function formatElapsed(seconds: number): string {
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 /** The conversation thread: the main piece, modern assistant style. */
-export function ChatPanel({ messages, busy, online, onSend, suggestions = [] }: ChatPanelProps) {
+export function ChatPanel({ messages, busy, online, onSend, suggestions = [], dictation = false }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // dictated text is appended to the draft, never sent directly: the operator reviews and edits it first
+  const insertTranscript = useCallback((text: string) => {
+    setDraft((d) => joinTranscript(d, text));
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  }, []);
+  const mic = useDictation({ onText: insertTranscript });
+  const { cancel: cancelDictation, clearError: clearDictationError } = mic;
+  const showMic = dictation && dictationSupported();
+  const recording = mic.state === "recording";
+  const transcribing = mic.state === "transcribing";
+
+  // Escape drops a recording in progress without transcribing it
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") cancelDictation();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [recording, cancelDictation]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -98,17 +133,68 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [] }: 
               ref={inputRef}
               rows={1}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                clearDictationError();
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   submit();
                 }
               }}
-              placeholder={online ? "Donnez un ordre au bras…" : "Renseignez l'adresse de la sandbox…"}
+              placeholder={
+                !online
+                  ? "Renseignez l'adresse de la sandbox…"
+                  : recording
+                    ? "Je vous écoute…"
+                    : transcribing
+                      ? "Transcription en cours…"
+                      : "Donnez un ordre au bras…"
+              }
               disabled={!online}
               aria-label="Consigne pour l'agent"
             />
+            {showMic && (
+              <>
+                {recording && (
+                  <span className="mic__timer" aria-hidden="true">
+                    {formatElapsed(mic.elapsed)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className={`mic mic--${mic.state}`}
+                  onClick={() => (recording ? mic.stop() : mic.start())}
+                  disabled={!online || transcribing || mic.state === "requesting"}
+                  aria-pressed={recording}
+                  aria-busy={transcribing}
+                  aria-label={
+                    recording ? "Arrêter la dictée" : transcribing ? "Transcription en cours" : "Dicter un message"
+                  }
+                  title={
+                    recording
+                      ? "Arrêter et transcrire (Échap pour annuler)"
+                      : transcribing
+                        ? "Transcription en cours…"
+                        : "Dicter un message"
+                  }
+                >
+                  {transcribing ? (
+                    <span className="mic__spinner" aria-hidden="true" />
+                  ) : recording ? (
+                    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                      <rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="currentColor" />
+                    </svg>
+                  ) : (
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <rect x="5.5" y="1.75" width="5" height="8" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
+                      <path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                  )}
+                </button>
+              </>
+            )}
             <button
               className="send"
               onClick={submit}
@@ -121,7 +207,19 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [] }: 
               </svg>
             </button>
           </div>
-          <p className="hint">Entrée pour envoyer · Maj+Entrée pour aller à la ligne</p>
+          {mic.error ? (
+            <p className="hint hint--error" role="alert">
+              {mic.error}
+            </p>
+          ) : (
+            <p className="hint" role="status">
+              {recording
+                ? "Enregistrement… cliquez sur ■ pour transcrire, Échap pour annuler"
+                : transcribing
+                  ? "Transcription de votre message…"
+                  : "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"}
+            </p>
+          )}
         </div>
       </div>
     </div>

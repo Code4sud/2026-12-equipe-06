@@ -372,6 +372,49 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 }
 .send:disabled { background: var(--surface-3); color: var(--faint); cursor: default; }
 
+/* dictation: a quiet icon next to send, red while recording */
+.mic {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.mic:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.mic:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mic:disabled { color: var(--faint); cursor: default; }
+.mic--requesting { animation: pulse 1.6s ease-in-out infinite; }
+.mic--recording,
+.mic--recording:hover:not(:disabled) {
+  background: var(--bad);
+  color: var(--surface);
+  box-shadow: 0 0 0 0 var(--bad);
+  animation: mic-ring 1.6s ease-out infinite;
+}
+.mic__timer {
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--bad);
+}
+.mic__spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes mic-ring { 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
 .hint {
   width: 100%;
   max-width: var(--chat-w);
@@ -380,6 +423,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   color: var(--faint);
   text-align: center;
 }
+.hint--error { color: var(--bad); }
 
 /* ---------- side panel ---------- */
 
@@ -577,7 +621,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: translateY(4px) scale(0.99); } }
 @media (prefers-reduced-motion: reduce) {
-  .modal, .modal__box, .msg__note--live { animation: none; }
+  .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
   .layout { transition: none; }
 }
 

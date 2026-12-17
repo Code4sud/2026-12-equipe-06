@@ -168,6 +168,21 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     # commandes : caméra sans mission, scénario = chargement sans consigne
     lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Masque la caméra pince")))).splitlines()]
     assert lines[-1]["ui"] == {"cameras": ["gripper"], "show": False} and lines[-1]["ok"]
+    # statistics: a frontend state change, answered for the layout the dashboard reports
+    def stats(text, **display):
+        req = RunRequest(instruction=text, display=display or None)
+        return [_json.loads(l) for l in asyncio.run(body(route["/run"](req))).splitlines()][-1]
+    last = stats("Affiche les statistiques", cameras=True, stats=True)
+    assert last["ui"] == {"stats": True} and "J’ouvre le panneau" in last["verification"]
+    last = stats("Hide the stats panel", cameras=True, stats=True)
+    assert last["ui"] == {"stats": False} and "Je ferme le panneau" in last["verification"]
+    last = stats("Show the statistics", cameras=False, stats=True)
+    assert last["ui"] == {"stats": True} and "déjà affichées" in last["verification"]
+    last = stats("Masque les stats", cameras=False, stats=True)
+    assert last["ui"] == {"stats": False} and "aucune caméra" in last["verification"]
+    last = stats("Display the stats", cameras=False, stats=False)
+    assert "aucune statistique à afficher" in last["verification"]
+    assert stats("Display the stats")["ui"] == {"stats": True}  # older client, no layout sent
     lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Charge le scénario S3")))).splitlines()]
     assert "Scénario S3 chargé" in lines[-1]["verification"]
     lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Charge le scénario S5")))).splitlines()]
@@ -316,6 +331,17 @@ def test_agent_commands():
     assert parse("Affiche la caméra top", sc) == {"cmd": "camera", "cameras": ["top"], "show": True}
     assert parse("Cache le flux de profondeur", sc) == {"cmd": "camera", "cameras": ["depth"], "show": False}
     assert parse("Masque toutes les caméras", sc) == {"cmd": "camera", "cameras": ["all"], "show": False}
+    # statistics panel, in French and English, told apart from the cameras
+    for show in ("Affiche les statistiques", "Montre-moi les stats", "Réaffiche la télémétrie", "Show the statistics.",
+                 "Display the stats.", "Show the stats panel.", "Show me the stats again."):
+        assert parse(show, sc) == {"cmd": "stats", "show": True}, show
+    for hide in ("Masque les statistiques", "Ferme le panneau des stats", "Hide the statistics.",
+                 "Hide the stats panel.", "Close the stats"):
+        assert parse(hide, sc) == {"cmd": "stats", "show": False}, hide
+    assert parse("Masque la caméra pince", sc) == {"cmd": "camera", "cameras": ["gripper"], "show": False}
+    assert parse("Hide the camera", sc)["cmd"] == "camera"
+    assert parse("Hide the camera", sc)["show"] is False
+    assert parse("les statistiques", sc) is None  # no verb: not a display command
     for mission in ("Dépose le cube bleu sur le plateau bleu.", "Range les cubes selon leur couleur.",
                     "Mets les grands cubes sur le plateau rouge et les petits sur le bleu."):
         assert parse(mission, sc) is None

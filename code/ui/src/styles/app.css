@@ -222,6 +222,8 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   letter-spacing: -0.01em;
 }
 .welcome p { margin: 0; max-width: 420px; font-size: var(--fs-body); }
+/* once the conversation has started: top of the thread instead of centred */
+.welcome--top { margin: 0 auto; }
 
 .msg { display: flex; }
 .msg--user { justify-content: flex-end; }

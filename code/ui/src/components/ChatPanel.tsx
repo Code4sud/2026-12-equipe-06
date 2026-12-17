@@ -41,32 +41,32 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [] }: 
     <div className="chatcol">
       <div className="chat__scroll" ref={scrollRef}>
         <div className="chat__inner">
-          {messages.length === 0 && (
-            <div className="welcome">
-              <Logo size={40} />
-              <h1>Que doit faire le bras ?</h1>
-              <p>
-                Décrivez la tâche en français. L'agent observe la scène par les caméras,
-                planifie, agit et vérifie son résultat, en expliquant son raisonnement.
-              </p>
-              {suggestions.length > 0 && (
-                <div className="suggestions">
-                  {suggestions.map((s) => (
-                    <button
-                      key={s}
-                      className="suggestion"
-                      onClick={() => {
-                        setDraft(s);
-                        inputRef.current?.focus();
-                      }}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {/* always the head of the thread: scrolling back up finds the banner and its examples */}
+          <div className={`welcome ${messages.length ? "welcome--top" : ""}`}>
+            <Logo size={40} />
+            <h1>Que doit faire le bras ?</h1>
+            <p>
+              Décrivez la tâche en français. L'agent observe la scène par les caméras,
+              planifie, agit et vérifie son résultat, en expliquant son raisonnement.
+            </p>
+            {suggestions.length > 0 && (
+              <div className="suggestions">
+                {suggestions.map((s) => (
+                  <button
+                    key={s}
+                    className="suggestion"
+                    onClick={() => {
+                      setDraft(s);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
 
           {messages.map((m) =>
             m.role === "user" ? (

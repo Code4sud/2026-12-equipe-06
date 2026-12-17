@@ -1,5 +1,5 @@
 import type { RobotState } from "../lib/types";
-import { formatTflop, type ComputeSummary } from "../lib/telemetry";
+import { formatTokens, type ComputeSummary } from "../lib/telemetry";
 
 interface StatsPanelProps {
   robot: RobotState | null;
@@ -78,8 +78,12 @@ export function StatsPanel({ robot, compute, online }: StatsPanelProps) {
         <div className="stat-group">
           <h3 className="stat-group__title">Agent</h3>
           <div className="stat-row">
-            <span className="stat-row__key">Calcul consommé (estimé)</span>
-            <span className="stat-row__val">{formatTflop(compute.totalTflop)} TFLOP</span>
+            <span className="stat-row__key">Tokens Oreus consommés</span>
+            <span className="stat-row__val">{formatTokens(compute.totalTokens)}</span>
+          </div>
+          <div className="stat-row">
+            <span className="stat-row__key">Appels à l'agent Oreus</span>
+            <span className="stat-row__val">{compute.oreusCalls}</span>
           </div>
           <div className="stat-row">
             <span className="stat-row__key">Perceptions</span>

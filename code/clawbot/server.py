@@ -63,7 +63,10 @@ def to_entry(e: dict) -> dict:
     detail = e["msg"]
     if e["kind"] == "erreur":  # trace Python : seule la dernière ligne parle à l'opérateur
         detail = detail.strip().splitlines()[-1]
-    return {"ts": e["t"], "event": EVENT_OF.get(e["kind"], e["kind"]), "detail": detail}
+    entry = {"ts": e["t"], "event": EVENT_OF.get(e["kind"], e["kind"]), "detail": detail}
+    if e.get("tokens"):  # tokens Oreus réellement consommés par cette étape
+        entry["tokens"] = e["tokens"]
+    return entry
 
 
 def verdict(report: dict) -> str:

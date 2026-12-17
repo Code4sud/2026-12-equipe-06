@@ -4,6 +4,8 @@ export interface LogEntry {
   ts: number;
   event: string;
   detail: string;
+  /** Oreus tokens really consumed by this step (usage.total_tokens), when it called the agent */
+  tokens?: number;
 }
 
 export interface RunResult {

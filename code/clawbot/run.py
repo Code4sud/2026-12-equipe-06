@@ -81,17 +81,19 @@ class Context:
         if self.oreus:
             self.think("Je confie la lecture de la consigne à l'agent Oreus, qui la traduit en objectif structuré."
                        + (" Il reçoit aussi ma question précédente et la consigne en attente." if pending else ""))
+            tokens = 0  # consommation réelle rendue par Oreus (usage.total_tokens), comptée même si la réponse est inutilisable
             try:
                 r = self.oreus._call("POST", "/chat/completions", {
                     "model": self.cfg.oreus_agent, "stream": False, "messages": messages})
+                tokens = (r.get("usage") or {}).get("total_tokens", 0)
                 text = r["choices"][0]["message"]["content"].strip()
                 answer = json.loads(text.removeprefix("```json").removeprefix("```").removesuffix("```"))
-                self.log("compréhension", f"agent Oreus : {answer}")
+                self.log("compréhension", f"agent Oreus : {answer}", tokens=tokens)
                 return challenges.from_llm(answer)
             except Ambiguity:
                 raise
             except Exception as e:  # réseau, quota, JSON invalide, valeur inconnue : on ne bloque pas le robot
-                self.log("compréhension", f"agent Oreus inutilisable ({str(e)[:200]}) : analyse par règles")
+                self.log("compréhension", f"agent Oreus inutilisable ({str(e)[:200]}) : analyse par règles", tokens=tokens)
                 self.think("L'agent Oreus n'a pas donné de réponse exploitable : je lis la consigne par mots-clés.")
         if pending:  # « par couleur » en réponse à « selon quelle règle ? » : la consigne complétée
             try:

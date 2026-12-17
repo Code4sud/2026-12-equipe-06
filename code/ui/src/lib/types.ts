@@ -32,7 +32,7 @@ export interface RunResult {
    * display command from the agent: which camera feeds, shown or hidden ("Masque la caméra pince"),
    * or the statistics panel preference ("Masque les statistiques" -> {stats: false})
    */
-  ui?: { cameras?: (CameraId | "all")[]; show?: boolean; stats?: boolean };
+  ui?: { cameras?: boolean; stats?: boolean; feeds?: { names: (CameraId | "all")[]; show: boolean } };
 }
 
 export type CameraId = "top" | "gripper" | "depth";

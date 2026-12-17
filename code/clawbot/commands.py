@@ -1,5 +1,5 @@
-"""Commandes adressées à l'agent lui-même, pas au bras : charger un scénario, afficher ou masquer une caméra ou le
-panneau des statistiques.
+"""Commandes adressées à l'agent lui-même, pas au bras : charger un scénario, afficher ou masquer les caméras, un flux
+de caméra ou les statistiques.
 
 Reconnues par mots-clés avant toute mission (elles n'ont pas besoin de l'agent Oreus). Une phrase qui n'en est pas une
 rend None et part en mission.
@@ -24,27 +24,76 @@ LOAD = r"charge|charger|recharge|recharger|lance|lancer|passe|passer|change|chan
        r"reinitialise|reinitialiser|reset|remets|remettre|prepare|preparer|va|aller|mets|mettre"
 
 
+CAMERA_WORDS = r"cameras?|cams?|flux|videos?|vues?|camera"
+CHAT = r"chat|chatbot|clawbot|conversation|discussion"
+ONLY = r"uniquement|seulement|juste|only|just"
+EVERYTHING = r"tout|toutes?\s+les\s+sections?|everything|all"
+# « enlève tout de la table » est une mission : « tout » ne vise l'affichage que sans objet de la scène
+SCENE = r"cubes?|plateaux?|plateau|table|objets?|boules?|zone|scene|bras"
+
+
+def _clauses(t: str) -> list[str]:
+    """« masque les caméras et affiche les stats » -> deux propositions ; « sans » ouvre une proposition masquante."""
+    parts = re.split(r"\s*(?:,|;|\bet\b|\bpuis\b|\bmais\b|\band\b|\bthen\b|\bbut\b)\s*", t)
+    out = []
+    for p in parts:
+        head, sep, tail = p.partition(" sans ")
+        out.append(head)
+        if sep:
+            out.append("masque " + tail)
+    return [c for c in out if c.strip()]
+
+
+def display(t: str) -> dict | None:
+    """Commande d'affichage du tableau de bord, ou None.
+
+    {"cmd": "display", "cameras": bool | None, "stats": bool | None, "feeds": {"names": [...], "show": bool} | None}
+    cameras / stats : section visible ou masquée (None : inchangée) ; feeds : flux précis (« la caméra pince »).
+    L'interface applique la demande à son état d'affichage et confirme ce qu'elle a réellement changé.
+    """
+    show_any = re.search(rf"\b({SHOW_ANY})\b", t)
+    hide_any = re.search(rf"\b({HIDE_ANY})\b", t)
+    if not (show_any or hide_any):
+        return None
+    # « affiche uniquement le chatbot », « cache tout sauf le chatbot », « only the chat »
+    if re.search(rf"\b({CHAT})\b", t) and (re.search(rf"\b({ONLY})\b", t) or re.search(r"\bsauf\b|\bexcept\b", t)):
+        return {"cmd": "display", "cameras": False, "stats": False, "feeds": None}
+    out: dict = {"cmd": "display", "cameras": None, "stats": None, "feeds": None}
+    verb = None
+    for c in _clauses(t):
+        if re.search(rf"\b({HIDE_ANY})\b", c):
+            verb = False
+        elif re.search(rf"\b({SHOW_ANY})\b", c):
+            verb = True
+        if verb is None:
+            continue
+        everything = (re.search(rf"\b({EVERYTHING})\b", c) and not re.search(r"\b(toutes|tous)\s+les\s+(cameras?|flux)", c)
+                      and not re.search(rf"\b({SCENE})\b", t))
+        if everything:
+            out["cameras"] = out["stats"] = verb
+            continue
+        if re.search(rf"\b({STATS})\b", c):
+            out["stats"] = verb
+        if re.search(rf"\b({CAMERA_WORDS})\b", c):
+            names = [k for k, pat in CAMERAS.items() if re.search(rf"\b({pat})\b", c)]
+            if names and not re.search(r"\b(toutes|tous)\b", c):
+                out["feeds"] = {"names": names, "show": verb}
+            else:
+                out["cameras"] = verb
+                if re.search(r"\b(toutes|tous|all)\b", c) and verb:
+                    out["feeds"] = {"names": ["all"], "show": True}
+    if out["cameras"] is None and out["stats"] is None and out["feeds"] is None:
+        return None
+    return out
+
+
 def parse(text: str, scenarios: list[str], current: str | None = None) -> dict | None:
-    """{"cmd": "scenario", "id": "S3"} | {"cmd": "camera", "camera": "top"|"gripper"|"depth"|"all", "show": bool}
-    | {"cmd": "stats", "show": bool} | {"cmd": "question", "text": ...} | None (ce n'est pas une commande : c'est une
-    mission)."""
+    """{"cmd": "scenario", "id": "S3"} | {"cmd": "display", ...} (voir display()) | {"cmd": "question", "text": ...}
+    | None (ce n'est pas une commande : c'est une mission)."""
     t = canon(text)
-    cameras = re.search(r"\b(cameras?|cams?|flux|videos?|vues?)\b", t)
-
-    # statistics panel, told apart from the cameras: a sentence naming a camera stays a camera command
-    if not cameras and re.search(rf"\b({STATS})\b", t):
-        hide = re.search(rf"\b({HIDE_ANY})\b", t)
-        if hide or re.search(rf"\b({SHOW_ANY})\b", t):
-            return {"cmd": "stats", "show": not hide}
-
-    if cameras:
-        hide = re.search(rf"\b({HIDE_ANY})\b", t)
-        show = re.search(rf"\b({SHOW_ANY})\b", t)
-        if hide or show:
-            names = [k for k, pat in CAMERAS.items() if re.search(rf"\b({pat})\b", t)]
-            if not names or re.search(r"\b(toutes|tous)\b", t):
-                names = ["all"]
-            return {"cmd": "camera", "cameras": names, "show": not hide}
+    cmd = display(t)
+    if cmd:
+        return cmd
 
     m = re.search(r"\bscenarios?\b\s*(?:n(?:o|umero)?\s*)?s?\s*(\d+)\b", t) or re.search(r"\bs(\d+)\b", t)
     if m and (re.search(rf"\b({LOAD})\b", t) or re.fullmatch(r"\W*(le\s+)?scenario\W*s?\s*\d+\W*|\W*s\d+\W*", t)):

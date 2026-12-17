@@ -17,8 +17,11 @@ export interface RunResult {
   verification: string | null;
   log: LogEntry[];
   error?: string;
-  /** display command from the agent ("Masque la caméra pince"): which feeds, shown or hidden */
-  ui?: { cameras: (CameraId | "all")[]; show: boolean };
+  /**
+   * display command from the agent: which camera feeds, shown or hidden ("Masque la caméra pince"),
+   * or the statistics panel preference ("Masque les statistiques" -> {stats: false})
+   */
+  ui?: { cameras?: (CameraId | "all")[]; show?: boolean; stats?: boolean };
 }
 
 export type CameraId = "top" | "gripper" | "depth";

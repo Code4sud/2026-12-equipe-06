@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Logo } from "./charte/Logo";
 import { CameraFeed } from "./components/CameraFeed";
 import { CameraModal, type CameraTarget } from "./components/CameraModal";
 import { ChatPanel } from "./components/ChatPanel";
 import { InfoTip } from "./components/InfoTip";
 import { StatsPanel } from "./components/StatsPanel";
+import { applyStatsCommand, dashboardLayout, hasStatistics, statsVisible } from "./lib/layout";
 import { DEFAULT_SELECTION_MODE, runRequest, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
+import { useCameraFrames } from "./lib/useCameraFrames";
 
 type Theme = "light" | "dark";
 
@@ -56,7 +58,8 @@ export default function App() {
   const busy = active > 0;
   const [online, setOnline] = useState(false);
   const [robot, setRobot] = useState<RobotState | null>(null);
-  const [statsOpen, setStatsOpen] = useState(false);
+  // statistics panel preference (tab or agent command): open by default when cameras are on screen
+  const [statsOpen, setStatsOpen] = useState(true);
   const [camera, setCamera] = useState<CameraTarget | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   // speech-to-text available on the agent server (Oreus ASR key configured)
@@ -164,6 +167,25 @@ export default function App() {
   );
   const compute = useMemo(() => summarizeCompute(allLogs), [allLogs]);
 
+  const feeds: Record<CameraId, { title: string; subtitle: string; src: string; grip?: boolean }> = useMemo(
+    () => ({
+      top: { title: "Dessus", subtitle: "vue de dessus · couleur", src: `/camera/top?robot_url=${encodeURIComponent(robotUrl)}` },
+      gripper: { title: "Pince", subtitle: "vue de la pince · couleur", src: `/camera/gripper?robot_url=${encodeURIComponent(robotUrl)}`, grip: true },
+      depth: { title: "Profondeur", subtitle: "carte de profondeur · palette viridis", src: `/depth-preview?robot_url=${encodeURIComponent(robotUrl)}` },
+    }),
+    [robotUrl],
+  );
+
+  // layout from real availability: a camera counts once it delivered a frame, statistics once there is data
+  const srcs = useMemo(() => cameras.map((id) => feeds[id].src), [cameras, feeds]);
+  const { frames, lost } = useCameraFrames(srcs, connected);
+  const shownCameras = useMemo(() => cameras.filter((id) => frames[feeds[id].src]), [cameras, feeds, frames]);
+  const statsAvailable = useMemo(() => hasStatistics(robot, compute), [robot, compute]);
+  const layout = dashboardLayout(shownCameras.length > 0, statsAvailable);
+  const showStats = statsVisible(layout, statsAvailable, statsOpen);
+  const statsPanel = layout === "cameras" && showStats;
+  const camerasShown = layout === "cameras";
+
   /**
    * Runs a mission on the agent server and follows it live: the server streams
    * one NDJSON line per journal step (the agent's reasoning included), then the
@@ -205,10 +227,12 @@ export default function App() {
       if (!result) throw new Error("flux interrompu avant la fin de la mission");
       const final = result;
       const ui = final.ui;
-      if (ui) {
+      if (ui?.cameras) {
         const named = ui.cameras.includes("all") ? ALL_CAMS : (ui.cameras as CameraId[]);
-        setCameras((cur) => ALL_CAMS.filter((c) => (named.includes(c) ? ui.show : cur.includes(c))));
+        setCameras((cur) => ALL_CAMS.filter((c) => (named.includes(c) ? ui.show === true : cur.includes(c))));
       }
+      // statistics command: a UI state change, not only a text confirmation
+      if (ui) setStatsOpen((cur) => applyStatsCommand(cur, ui));
       patch((m) => ({
         ...m,
         live: false,
@@ -226,9 +250,11 @@ export default function App() {
   const send = useCallback(
     (text: string) => {
       setMessages((prev) => [...prev, { id: nextMessageId++, role: "user", text }]);
-      return stream("/run", runRequest(text, robotUrl, selectionMode));
+      // the dashboard as the operator sees it, so a display command is answered for the real layout
+      const display = { cameras: camerasShown, stats: statsAvailable };
+      return stream("/run", { ...runRequest(text, robotUrl, selectionMode), display });
     },
-    [robotUrl, selectionMode, stream],
+    [robotUrl, selectionMode, stream, camerasShown, statsAvailable],
   );
 
   // examples: each scenario's instruction, plus the agent's own commands (load a scenario, toggle a camera)
@@ -236,14 +262,12 @@ export default function App() {
     const list = scenarios.map((s) => s.consigne);
     if (scenarios.length) list.splice(1, 0, `Charge le scénario ${scenarios[0].id}`);
     list.push(cameras.includes("gripper") ? "Masque la caméra pince" : "Affiche la caméra pince");
+    // the statistics tab only exists next to the cameras
+    if (camerasShown && statsAvailable) {
+      list.push(statsOpen ? "Masque les statistiques" : "Affiche les statistiques");
+    }
     return list;
-  }, [scenarios, cameras]);
-
-  const feeds: Record<CameraId, { title: string; subtitle: string; src: string; grip?: boolean }> = {
-    top: { title: "Dessus", subtitle: "vue de dessus · couleur", src: `/camera/top?robot_url=${encodeURIComponent(robotUrl)}` },
-    gripper: { title: "Pince", subtitle: "vue de la pince · couleur", src: `/camera/gripper?robot_url=${encodeURIComponent(robotUrl)}`, grip: true },
-    depth: { title: "Profondeur", subtitle: "carte de profondeur · palette viridis", src: `/depth-preview?robot_url=${encodeURIComponent(robotUrl)}` },
-  };
+  }, [scenarios, cameras, camerasShown, statsAvailable, statsOpen]);
 
   function applyRobotUrl() {
     setRobotUrl(inputUrl.trim().replace(/\/$/, ""));
@@ -297,7 +321,7 @@ export default function App() {
         </button>
       </header>
 
-      <main className={`layout ${statsOpen ? "layout--stats" : ""}`}>
+      <main className={`layout layout--${layout} ${statsPanel ? "layout--stats" : ""}`}>
         <ChatPanel
           messages={messages}
           busy={busy}
@@ -309,56 +333,65 @@ export default function App() {
           onSelectionModeChange={setSelectionMode}
         />
 
-        <aside className={`side ${statsOpen ? "side--stats" : ""}`}>
-          <button
-            type="button"
-            className={`drawer-toggle ${statsOpen ? "drawer-toggle--open" : ""}`}
-            onClick={() => setStatsOpen((v) => !v)}
-            aria-expanded={statsOpen}
-            aria-controls="stats-panel"
-            aria-label={statsOpen ? "Masquer les statistiques" : "Afficher les statistiques"}
-            title={statsOpen ? "Masquer les statistiques" : "Afficher les statistiques"}
+        {/* no camera and no statistics: no side area at all, the conversation takes the whole dashboard */}
+        {layout !== "chat" && (
+          <aside
+            className={`side ${statsPanel ? "side--stats" : ""} ${layout === "statistics" ? "side--direct" : ""}`}
+            aria-label={layout === "statistics" ? "Statistiques" : "Caméras"}
           >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M10 3L5 8l5 5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-
-          <div className="side__body">
-            {statsOpen && (
-              <div className="side__stats">
-                <StatsPanel robot={robot} compute={compute} online={connected} />
-              </div>
+            {/* the tab only exists next to the cameras, and only when there are statistics to show */}
+            {layout === "cameras" && statsAvailable && (
+              <button
+                type="button"
+                className={`drawer-toggle ${statsOpen ? "drawer-toggle--open" : ""}`}
+                onClick={() => setStatsOpen((v) => !v)}
+                aria-expanded={statsOpen}
+                aria-controls="stats-panel"
+                aria-label={statsOpen ? "Masquer les statistiques" : "Afficher les statistiques"}
+                title={statsOpen ? "Masquer les statistiques" : "Afficher les statistiques"}
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M10 3L5 8l5 5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
             )}
 
-            <div className="side__cams">
-              <div className="cams">
-                {cameras.length === 0 && (
-                  <p className="cams__empty">
-                    Caméras masquées. Demandez à l'agent « Affiche la caméra top » pour en rouvrir une.
-                  </p>
-                )}
-                {cameras.map((id, i) => (
-                  <CameraFeed
-                    key={id}
-                    title={feeds[id].title}
-                    src={feeds[id].src}
-                    grip={feeds[id].grip}
-                    main={i === 0}
-                    online={connected}
-                    onOpen={() => setCamera(feeds[id])}
-                  />
-                ))}
-              </div>
+            <div className="side__body">
+              {showStats && (
+                <div className="side__stats">
+                  <StatsPanel robot={robot} compute={compute} online={connected} />
+                </div>
+              )}
+
+              {layout === "cameras" && (
+                <div className="side__cams">
+                  {/* the count lets narrow screens size the strip to the cameras really shown */}
+                  <div className="cams" style={{ "--cams": shownCameras.length } as CSSProperties}>
+                    {shownCameras.map((id, i) => (
+                      <CameraFeed
+                        key={id}
+                        title={feeds[id].title}
+                        src={feeds[id].src}
+                        grip={feeds[id].grip}
+                        main={i === 0}
+                        online={connected}
+                        initialUrl={frames[feeds[id].src]}
+                        onLost={() => lost(feeds[id].src)}
+                        onOpen={() => setCamera(feeds[id])}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        </aside>
+          </aside>
+        )}
       </main>
 
       <CameraModal target={camera} online={connected} onClose={() => setCamera(null)} />

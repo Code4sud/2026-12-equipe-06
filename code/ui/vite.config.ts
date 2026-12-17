@@ -8,6 +8,8 @@ const AGENT = process.env.CLAWBOT_AGENT ?? 'http://127.0.0.1:8100'
 
 const relay = {
   '/depth-preview': AGENT,
+  '/camera': AGENT,
+  '/scenario': AGENT,
   '/robot-state': AGENT,
   '/run': AGENT,
   '/health': AGENT,

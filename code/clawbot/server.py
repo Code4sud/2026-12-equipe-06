@@ -5,6 +5,7 @@
   POST /scenario        {"scenario", "seed"?, "robot_url"?}                    -> flux NDJSON (charge la scène)
   GET  /robot-state     -> relais de GET /state/robot (la sandbox n'envoie pas d'en-têtes CORS)
   GET  /depth-preview   -> carte de profondeur rendue lisible (PNG 8 bits)
+  GET  /camera/{top|gripper} -> relais des caméras : le navigateur n'a pas à voir la sandbox (tailnet privé)
   GET  /                -> l'interface construite par Vite (code/ui/dist)
 
 Flux NDJSON : une ligne {"type": "log", "entry": {ts, event, detail}} par étape du journal, dès qu'elle a lieu
@@ -18,6 +19,7 @@ import json
 import queue
 import threading
 from pathlib import Path
+from urllib.parse import urlparse
 
 import cv2
 import numpy as np
@@ -89,6 +91,14 @@ def render_depth_png(raw: bytes) -> bytes:
     return buf.getvalue()
 
 
+def sandbox(robot_url: str) -> str:
+    """Adresse de sandbox fournie par le navigateur : http(s) uniquement, les relais n'appellent que des chemins fixes.
+    shortcut: toute machine joignable depuis le serveur est acceptée ; restreindre à une liste si l'interface est publique."""
+    if urlparse(robot_url).scheme not in ("http", "https"):
+        raise HTTPException(400, "adresse de sandbox invalide")
+    return robot_url.rstrip("/")
+
+
 def create_app(cfg: Config) -> FastAPI:
     app = FastAPI(title="ClawBot")
     lock = threading.Lock()  # un seul bras : une mission à la fois
@@ -141,18 +151,36 @@ def create_app(cfg: Config) -> FastAPI:
     @app.get("/robot-state")
     def robot_state(robot_url: str):
         try:  # la sandbox répond parfois en plusieurs secondes
-            r = requests.get(f"{robot_url.rstrip('/')}/state/robot", timeout=20)
+            r = requests.get(f"{sandbox(robot_url)}/state/robot", timeout=20)
             r.raise_for_status()
             return r.json()
+        except HTTPException:
+            raise
         except Exception as e:
             return Response(json.dumps({"error": str(e)}), status_code=502, media_type="application/json")
+
+    @app.get("/camera/{name}")
+    def camera(name: str, robot_url: str):
+        if name not in ("top", "gripper"):
+            raise HTTPException(404, "caméra inconnue")
+        try:
+            r = requests.get(f"{sandbox(robot_url)}/image/{name}/rgb", timeout=20)
+            r.raise_for_status()
+        except HTTPException:
+            raise
+        except Exception as e:
+            return Response(json.dumps({"error": str(e)}), status_code=502, media_type="application/json")
+        return Response(r.content, media_type=r.headers.get("content-type", "image/png"),
+                        headers={"Cache-Control": "no-store"})
 
     @app.get("/depth-preview")
     def depth_preview(robot_url: str):
         try:
-            r = requests.get(f"{robot_url.rstrip('/')}/image/top/depth", timeout=20)
+            r = requests.get(f"{sandbox(robot_url)}/image/top/depth", timeout=20)
             r.raise_for_status()
             png = render_depth_png(r.content)
+        except HTTPException:
+            raise
         except Exception as e:
             return Response(json.dumps({"error": str(e)}), status_code=502, media_type="application/json")
         return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})

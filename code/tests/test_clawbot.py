@@ -165,3 +165,7 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     assert lines[2]["ok"] and "1.2 cm" in lines[2]["verification"]
     with pytest.raises(HTTPException):
         route["/scenario"](ScenarioRequest(scenario="S9"))
+    with pytest.raises(HTTPException):  # les relais n'acceptent qu'une adresse http(s)
+        route["/camera/{name}"]("top", "file:///etc/passwd")
+    with pytest.raises(HTTPException):
+        route["/camera/{name}"]("../state", "http://sandbox")

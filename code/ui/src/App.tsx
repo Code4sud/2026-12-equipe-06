@@ -108,8 +108,8 @@ export default function App() {
         consecutiveFailures += 1;
         if (!alive) return;
         if (consecutiveFailures >= 3) {
-          // relay missing (static preview): probe the top camera directly
-          const ok = await probeImage(`${robotUrl}/image/top/rgb`);
+          // state unreadable (the sandbox answers 500 when the arm rests): probe the camera relay
+          const ok = await probeImage(`/camera/top?robot_url=${encodeURIComponent(robotUrl)}`);
           if (!alive) return;
           setOnline(ok);
           if (!ok) setRobot(null);
@@ -321,27 +321,27 @@ export default function App() {
               <div className="cams">
                 <CameraFeed
                   title="Dessus"
-                  src={`${robotUrl}/image/top/rgb`}
+                  src={`/camera/top?robot_url=${encodeURIComponent(robotUrl)}`}
                   online={connected}
                   main
                   onOpen={() =>
                     setCamera({
                       title: "Dessus",
                       subtitle: "vue de dessus · couleur",
-                      src: `${robotUrl}/image/top/rgb`,
+                      src: `/camera/top?robot_url=${encodeURIComponent(robotUrl)}`,
                     })
                   }
                 />
                 <CameraFeed
                   title="Pince"
-                  src={`${robotUrl}/image/gripper/rgb`}
+                  src={`/camera/gripper?robot_url=${encodeURIComponent(robotUrl)}`}
                   grip
                   online={connected}
                   onOpen={() =>
                     setCamera({
                       title: "Pince",
                       subtitle: "vue de la pince · couleur",
-                      src: `${robotUrl}/image/gripper/rgb`,
+                      src: `/camera/gripper?robot_url=${encodeURIComponent(robotUrl)}`,
                       grip: true,
                     })
                   }

@@ -17,7 +17,8 @@ ENV PYTHONUNBUFFERED=1 \
     IQ_HOST=0.0.0.0 \
     IQ_PORT=8100 \
     IQ_RUNS_DIR=/data/runs \
-    IQ_CALIBRATION_FILE=/data/calibration.json
+    IQ_CALIBRATION_FILE=/data/calibration.json \
+    IQ_CONFIG=/data/config.json
 WORKDIR /app
 
 # OpenCV sans interface graphique : pas de libGL à installer

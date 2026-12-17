@@ -11,7 +11,7 @@ import cv2
 from .api import APIError, RobotAPI
 from .calibration import Calibration
 from .cancel import Cancelled, CancelToken
-from . import challenges
+from . import challenges, sorting
 from .challenges import autonomie, manipulation, tri
 from .challenges.manipulation import (MANUAL, SELECTION_MODES, Ambiguity, canon, choice_card, choice_goal, describe,
                                       describe_scene, fits, noun, precise, same_sort, select)
@@ -238,6 +238,10 @@ class Context:
         self.log("perception", f"{label} : caméra de pince", image=name)
         return frac
 
+    def scene_snapshot(self, scene: dict) -> dict:
+        """What the statistics panel shows of a perception: objects, trays and sorting status (sorting.py)."""
+        return sorting.snapshot(scene, self.session.rules)
+
     def observe(self, label: str) -> dict:
         rgb = decode(self.api.top_rgb())
         depth = decode(self.api.top_depth(), depth=True)
@@ -249,7 +253,7 @@ class Context:
         summary = ", ".join(noun(c) for c in scene["cubes"]) or "aucun objet"
         self.log("perception", f"{label} : {len(scene['cubes'])} objets ({summary}), "
                                f"{len(scene['trays'])} plateaux ({', '.join(t['color'] for t in scene['trays'])})",
-                 image=f"{name}.png")
+                 image=f"{name}.png", scene=self.scene_snapshot(scene))
         return scene
 
 

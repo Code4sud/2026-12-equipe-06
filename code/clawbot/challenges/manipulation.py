@@ -137,8 +137,34 @@ def same_sort(a: dict, b: dict) -> bool:
     return fits(a, {k: b.get(k, "cube" if k == "shape" else None) for k in ("color", "size", "shape")})
 
 
+PIN_RADIUS = 0.04  # m: an object chosen by the operator is found again within 4 cm of where it was perceived
+
+
+def plural_of(words: str) -> str:
+    """« plateau » -> « plateaux », « petite boule bleue » -> « petites boules bleues »."""
+    return " ".join(w if w.endswith(("s", "x")) else w + ("x" if w.endswith("au") else "s") for w in words.split())
+
+
+def offer(e: Ambiguity, what: str, cands: list[dict], objs: list[dict]) -> Ambiguity:
+    """Attaches to a question the objects the operator can choose from: the short descriptions kept for typed answers
+    (options) and the perceived objects themselves, with their real identifiers (candidates)."""
+    e.what, e.options, e.candidates = what, options(cands, objs, what), candidates(cands, objs, what)
+    return e
+
+
 def select(objs: list[dict], spec: dict, what: str) -> dict:
-    """Filtre par couleur/taille/forme, puis départage par côté (gauche/droite = image du dessus)."""
+    """Filtre par couleur/taille/forme, puis départage par côté (gauche/droite = image du dessus).
+
+    An object chosen by the operator in a clarification is pinned by its perceived position ("at", see choice_goal):
+    it is the object of the same sort found nearest to that position, within PIN_RADIUS."""
+    if "at" in spec:
+        near = [o for o in objs if fits(o, spec) and _dist(o, spec["at"]) < PIN_RADIUS]
+        if near:
+            return min(near, key=lambda o: _dist(o, spec["at"]))
+        ref = spec.get("id") or describe(spec, what)
+        e = NotFound(f"Je ne retrouve plus {ref} à l'endroit où vous l'avez choisi : la scène a changé. "
+                     f"Lequel dois-je utiliser maintenant ?")
+        raise offer(e, what, [o for o in objs if fits(o, spec)] or objs, objs)
     cands = [o for o in objs if fits(o, spec)]
     cands.sort(key=lambda o: o["px"][0])
     side = spec.get("side")
@@ -151,13 +177,19 @@ def select(objs: list[dict], spec: dict, what: str) -> dict:
             raise Ambiguity(f"pas de {what} au milieu parmi {len(cands)}")
         cands = [cands[len(cands) // 2]]
     if not cands:
-        e = NotFound(f"aucun {what} ne correspond à {spec} dans la scène")
-        e.what, e.options = what, options(objs, objs, what)  # proposer ce qui est visible
-        raise e
+        attrs = {k: v for k, v in spec.items() if k in ("color", "size", "shape", "side")}
+        if not objs:
+            raise NotFound(f"Je ne vois aucun {what} sur la table : il n'y a rien à utiliser pour cette consigne.")
+        e = NotFound(f"Je ne vois pas {describe(attrs, what)} sur la table. Voici les {plural_of(what)} que je vois : "
+                     f"lequel voulez-vous utiliser ?" if attrs else f"Je ne trouve pas de {what} pour cette consigne : "
+                     f"lequel voulez-vous utiliser ?")
+        raise offer(e, what, objs, objs)  # proposer ce qui est visible
     if len(cands) > 1:
-        e = Ambiguity(f"{len(cands)} {what}s correspondent à {spec} : lequel ? ({', '.join(o['id'] for o in cands)})")
-        e.what, e.options = what, options([o for o in objs if fits(o, spec)], objs, what)
-        raise e
+        attrs = {k: v for k, v in spec.items() if k in ("color", "size", "shape")}
+        label = describe(attrs, what)[3:] if attrs else what
+        e = Ambiguity(f"Je vois {len(cands)} {plural_of(label)} qui correspondent "
+                      f"à la consigne ({', '.join(o['id'] for o in cands)}) : lequel dois-je utiliser ?")
+        raise offer(e, what, [o for o in objs if fits(o, spec)], objs)
     return cands[0]
 
 
@@ -195,12 +227,12 @@ def resolve(objs: list[dict], spec: dict, what: str, *, trays: list[dict] | None
     if matching and not eligible:
         e = NotFound(f"Tous les {plural} qui correspondent à « {label} » ({len(matching)}) sont déjà posés sur un "
                      f"plateau : aucun n'est disponible pour cette consigne, je n'agis pas.")
-        e.what, e.options = what, []  # nothing to offer: picking a placed object would undo the user's work
+        e.what, e.options, e.candidates = what, [], []  # nothing to offer: picking a placed object would undo the user's work
         raise e
     # the user's own description first: nothing matches (same answer as Manual Selection), a single eligible
     # object, or « le plus à gauche »… applied among the eligible objects
     chosen = None
-    if not eligible or spec.get("side"):
+    if not eligible or spec.get("side") or "at" in spec:  # « at »: the object the operator chose in a clarification
         chosen = select(eligible or objs, spec, what)
     elif len(eligible) == 1:
         chosen = eligible[0]
@@ -208,6 +240,8 @@ def resolve(objs: list[dict], spec: dict, what: str, *, trays: list[dict] | None
     excl = f", {skipped} déjà posé{'s' if skipped > 1 else ''} sur un plateau" if skipped else ""
     head = f"Mode Bypass All : {len(matching)} {plural if len(matching) > 1 else what} " \
            f"correspond{'ent' if len(matching) > 1 else ''} à « {label} »{excl}"
+    if chosen is not None and "at" in spec:
+        return chosen, f"{head} ; vous avez choisi {chosen['id']} : je le retrouve à sa place et je le prends."
     if chosen is not None:
         why = f"la consigne dit « {SIDE_TXT[spec['side']]} »" if spec.get("side") and len(eligible) > 1 else \
             "c'est le seul disponible"
@@ -227,8 +261,7 @@ def resolve(objs: list[dict], spec: dict, what: str, *, trays: list[dict] | None
         f"{tied[0]['id']} et {tied[1]['id']} sont à la même distance {near} (moins de {TIE_MARGIN * 100:.0f} cm d'écart)"
     e = Ambiguity(f"Mode Bypass All : {len(eligible)} {plural} disponibles correspondent à « {label} » et rien ne "
                   f"permet d'en choisir un sûrement ({why}) : lequel ?")
-    e.what, e.options = what, options(eligible, eligible, what)
-    raise e
+    raise offer(e, what, eligible, eligible)
 
 
 def precise(goal: dict, key: str, answer: str) -> dict | None:
@@ -262,6 +295,62 @@ def options(cands: list[dict], objs: list[dict], what: str) -> list[dict]:
         if spec not in out:
             out.append(spec)
     return out
+
+
+def candidates(cands: list[dict], objs: list[dict], what: str) -> list[tuple[dict, dict]]:
+    """Every candidate object with the description that names it among objs (as options(), without leaving any out:
+    the middle ones of 4+ identical objects get no side and are named by their rank from the left)."""
+    out = []
+    for o in sorted(cands, key=lambda c: c["px"][0]):
+        spec = {k: o[k] for k in ("color", "size") if o.get(k) and not (what == "plateau" and k in OBJ_ONLY)}
+        if what != "plateau" and o.get("shape") == "boule":
+            spec["shape"] = "boule"
+        twins = sorted((t for t in objs if fits(t, spec)), key=lambda t: t["px"][0])
+        if len(twins) > 1 and o in twins:
+            i = twins.index(o)
+            side = "gauche" if i == 0 else "droite" if i == len(twins) - 1 else "milieu" if len(twins) == 3 else None
+            spec["side"] = side or f"rang {i + 1}"
+        out.append((o, spec))
+    return out
+
+
+def choice_label(spec: dict, what: str) -> str:
+    """« Le petit cube rouge le plus à gauche », « Le cube rouge, 2e en partant de la gauche »."""
+    rank = spec.get("side", "")
+    if rank.startswith("rang "):
+        n = int(rank.split()[1])
+        text = f"{describe({k: v for k, v in spec.items() if k != 'side'}, what)}, {n}e en partant de la gauche"
+    else:
+        text = describe(spec, what)
+    return text[0].upper() + text[1:]
+
+
+def choice_card(obj: dict, spec: dict, what: str, trays: list[dict] | None = None) -> dict:
+    """What a selection card shows for one perceived object: its real identifier, a name, a short description and the
+    details that tell it apart from the others (size, shape, side, where it sits)."""
+    tray = placed_in(obj, trays) if trays and what != "plateau" else None
+    shape = "plateau" if what == "plateau" else obj.get("shape", "cube")
+    side = spec.get("side", "")
+    where = (f"{n}e en partant de la gauche" if (n := side.removeprefix("rang ")) != side else
+             SIDE_TXT.get(side, "") if what != "plateau" else {"gauche": "de gauche", "droite": "de droite",
+                                                               "milieu": "du milieu"}.get(side, ""))
+    details = [d for d in (obj.get("size", "").capitalize() if what != "plateau" else "",
+                           where[0].upper() + where[1:] if where else "",
+                           f"Dans le plateau {tray['color']}" if tray else ("Sur la table" if what != "plateau" else ""))
+               if d]
+    card = {"id": obj["id"], "label": choice_label(spec, what), "kind": shape, "color": obj.get("color"),
+            "size": obj.get("size"), "description": " · ".join(details), "placed": bool(tray)}
+    if obj.get("xyz"):
+        card["xyz"] = [round(float(c), 3) for c in obj["xyz"][:2]]
+    return card
+
+
+def choice_goal(goal: dict, key: str, obj: dict, spec: dict) -> dict:
+    """The instruction resumed with the object the operator chose: pinned by its real identifier and its perceived
+    position (select() finds it again there), with the attributes that describe it."""
+    pinned = {k: v for k, v in spec.items() if k != "side"}
+    pinned.update(id=obj["id"], at=[float(c) for c in obj["xyz"][:2]])
+    return {**goal, key: pinned}
 
 
 SIDE_TXT = {"gauche": "le plus à gauche", "droite": "le plus à droite", "milieu": "du milieu"}
@@ -312,6 +401,8 @@ def explain_choice(objs: list[dict], spec: dict, what: str, chosen: dict) -> str
     else:
         head = f"Parmi les {len(objs)} {plural} visibles, {len(cands)} " \
                f"{'correspond' if len(cands) == 1 else 'correspondent'} à « {describe(attrs, what)[3:]} »"
+    if "at" in spec:
+        return f"Vous avez choisi {chosen['id']} : je le retrouve à sa place sur l'image du dessus et je le prends."
     if len(cands) > 1 and spec.get("side"):
         return f"{head} ; la consigne dit « {SIDE_TXT[spec['side']]} » : je prends celui-là sur l'image du dessus ({chosen['id']})."
     return f"{head} : c'est {chosen['id']}, sans ambiguïté."
@@ -506,8 +597,7 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
         e = Ambiguity(f"Je ne sais pas reconnaître {describe(goal['cube'], 'cube')} : je ne vois que des cubes et des "
                       f"boules. Lequel voulez-vous dire ? Choisissez-le ci-dessous ou situez-le (à gauche, à droite, "
                       f"au milieu, le grand, le rouge…).")
-        e.what, e.options = "cube", options(cands, scene["cubes"], "cube")
-        raise e
+        raise offer(e, "cube", cands, scene["cubes"])
     session = getattr(ctx, "session", None)
     if getattr(ctx, "selection_mode", MANUAL) == BYPASS:
         # Bypass All: the agent settles an ambiguous reference itself from the perceived scene, or still asks

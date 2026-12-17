@@ -19,6 +19,8 @@ interface SettingsModalProps {
   /** default layout saved by the settings, applied at load */
   defaultLayout: LayoutPreset;
   onLayoutPresetChange: (preset: LayoutPreset) => void;
+  /** name of the custom combination on screen when no card matches (« Chatbot + statistiques ») */
+  customLayout?: string;
   selectionMode: SelectionMode;
   onSelectionModeChange: (mode: SelectionMode) => void;
   /** how the agent server reads instructions (GET /health): no provider detail ever reaches the browser */
@@ -36,6 +38,7 @@ export function SettingsModal({
   activeLayout,
   defaultLayout,
   onLayoutPresetChange,
+  customLayout,
   selectionMode,
   onSelectionModeChange,
   understanding,
@@ -92,7 +95,12 @@ export function SettingsModal({
               />
             </Section>
             <Section id="settings-layout" title="Disposition">
-              <LayoutPicker active={activeLayout} preferred={defaultLayout} onChange={onLayoutPresetChange} />
+              <LayoutPicker
+                active={activeLayout}
+                preferred={defaultLayout}
+                onChange={onLayoutPresetChange}
+                customLabel={customLayout}
+              />
             </Section>
             <Section id="settings-selection" title="Sélection des objets">
               <SelectionPicker value={selectionMode} onChange={onSelectionModeChange} />
@@ -246,10 +254,12 @@ function LayoutPicker({
   active,
   preferred,
   onChange,
+  customLabel,
 }: {
   active: LayoutPreset | null;
   preferred: LayoutPreset;
   onChange: (preset: LayoutPreset) => void;
+  customLabel?: string;
 }) {
   const keys = useRadioKeys(LAYOUT_PRESETS.map((p) => p.id), onChange);
   const preferredLabel = LAYOUT_PRESETS.find((p) => p.id === preferred)?.label;
@@ -288,7 +298,7 @@ function LayoutPicker({
       </div>
       <p id="settings-layout-state" className={`settings__hint ${active ? "" : "layouts__custom"}`}>
         {!active
-          ? "Affichage personnalisé : statistiques sans caméras. Choisis une disposition pour revenir à un modèle."
+          ? `Affichage personnalisé : ${customLabel ?? "combinaison libre"}. Choisis une disposition pour revenir à un modèle.`
           : active !== preferred
             ? `Affichage modifié depuis la conversation. Au prochain chargement : « ${preferredLabel} ».`
             : "Choisir une disposition l'applique tout de suite et la garde par défaut."}

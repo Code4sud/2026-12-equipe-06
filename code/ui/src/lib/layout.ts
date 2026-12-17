@@ -96,6 +96,11 @@ export function activePreset(state: Pick<DisplayState, "cameras" | "stats">): La
   return LAYOUT_PRESETS.find((p) => p.cameras === state.cameras && p.stats === state.stats)?.id ?? null;
 }
 
+/** Name of what is wanted on screen, for the settings when no card matches (custom combination). */
+export function layoutLabel(state: Pick<DisplayState, "cameras" | "stats">): string {
+  return ["Chatbot", state.cameras ? "caméras" : "", state.stats ? "statistiques" : ""].filter(Boolean).join(" + ");
+}
+
 /** Throws on anything that is not a display command: the caller keeps the last valid state and says so. */
 export function checkCommand(value: unknown): DisplayCommand {
   if (typeof value !== "object" || value === null) throw new Error("commande d'affichage illisible");
@@ -133,8 +138,8 @@ export function displayReducer(state: DisplayState, action: DisplayAction): Disp
       feeds = DEFAULT_FEEDS;
     }
   }
-  // statistics asked for from « chatbot only »: the layout that presents them is the full one (cameras included)
-  if (cmd.stats === true && cmd.cameras === undefined && !cmd.feeds && !state.cameras && !state.stats) cameras = true;
+  // cameras and statistics are independent: asking for one never brings the other (« Affiche les statistiques » from
+  // « Chatbot uniquement » gives Chatbot + statistiques, a custom combination with no card of its own)
   if (cmd.cameras !== undefined) cameras = cmd.cameras;
   if (cmd.stats !== undefined) stats = cmd.stats;
   return { ...state, cameras, stats, feeds, source: action.source };

@@ -27,6 +27,12 @@
   --cam-label-fg: #ffffff;
 
   --shadow: 0 1px 2px #0000000d, 0 10px 30px #0000000a;
+
+  /* scene object colours (selection cards): the perceived cube / sphere / tray colour */
+  --obj-rouge: #d0453b;
+  --obj-jaune: #e0a92a;
+  --obj-vert: #3f9a5c;
+  --obj-bleu: #3a73c9;
 }
 
 :root[data-theme="dark"] {
@@ -51,6 +57,11 @@
   --cam-label-fg: #ffffff;
 
   --shadow: 0 1px 2px #00000080, 0 10px 30px #00000040;
+
+  --obj-rouge: #ef6a60;
+  --obj-jaune: #f0c04f;
+  --obj-vert: #5cc27e;
+  --obj-bleu: #6a9ef0;
 }
 
 :root {

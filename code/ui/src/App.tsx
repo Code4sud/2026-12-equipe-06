@@ -17,12 +17,13 @@ import {
   hasStatistics,
   initialDisplay,
   isLayoutPreset,
+  layoutLabel,
   visibleLayout,
   type DisplayCommand,
   type DisplayState,
 } from "./lib/layout";
 import { isExecStatus, nextStatus, requestCancel, stoppableRuns, stopPending } from "./lib/execution";
-import { DEFAULT_SELECTION_MODE, runRequest, type SelectionMode } from "./lib/selection";
+import { DEFAULT_SELECTION_MODE, runRequest, selectionText, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 import { useCameraFrames } from "./lib/useCameraFrames";
@@ -309,6 +310,8 @@ export default function App() {
         status: finalStatus ? nextStatus(m.status, finalStatus) : m.status,
         at: Date.now(),
         choices: final.question ? final.choices : undefined,
+        options: final.question ? final.options : undefined,
+        selection: final.question ? final.selection : undefined,
         kind: final.error ? "bad" : final.question ? "ask" : shown ? (shown.ok ? "ok" : "bad") : final.ok ? "ok" : "bad",
         text:
           final.error ??
@@ -354,11 +357,22 @@ export default function App() {
   const stopping = stopPending(messages);
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, selection?: string[]) => {
       setMessages((prev) => [...prev, { id: nextMessageId++, role: "user", text }]);
-      return stream("/run", runRequest(text, robotUrl, selectionMode));
+      return stream("/run", runRequest(text, robotUrl, selectionMode, selection));
     },
     [robotUrl, selectionMode, stream],
+  );
+
+  /** Confirmed selection cards: the question keeps the choice, the agent resumes with the real identifiers. */
+  const select = useCallback(
+    (messageId: number, ids: string[]) => {
+      const question = messages.find((m) => m.id === messageId);
+      if (!question?.options) return;
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, selected: ids } : m)));
+      return send(selectionText(ids, question.options), ids);
+    },
+    [messages, send],
   );
 
   // examples: each scenario's instruction, plus the agent's own commands (load a scenario, toggle a camera)
@@ -430,6 +444,7 @@ export default function App() {
           busy={busy}
           online={connected}
           onSend={send}
+          onSelect={select}
           stoppable={stoppable}
           stopping={stopping}
           onStop={stop}
@@ -509,6 +524,7 @@ export default function App() {
         activeLayout={activePreset(display)}
         defaultLayout={display.preset}
         onLayoutPresetChange={(preset) => dispatchDisplay({ type: "preset", preset })}
+        customLayout={layoutLabel(display)}
         selectionMode={selectionMode}
         onSelectionModeChange={setSelectionMode}
         understanding={understanding}

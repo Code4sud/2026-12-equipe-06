@@ -72,9 +72,11 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   chatbot », « Cache tout sauf le chatbot », « Réaffiche tout », « Masque la caméra pince »… Ces commandes sont
   reconnues par mots-clés (`clawbot/commands.py`) avant toute mission et ne touchent pas au bras. **Un seul état
   d'affichage** (`ui/src/lib/layout.ts`, `displayReducer`) reçoit les cartes des paramètres, ClawBot et l'onglet des
-  statistiques : la carte cochée suit toujours l'écran (des statistiques demandées depuis « Chatbot » ouvrent la
-  disposition complète ; masquer les caméras en gardant les statistiques donne l'affichage personnalisé, sans zone
-  vide). Seule la disposition choisie dans les paramètres est gardée au rechargement ; une demande faite à ClawBot
+  statistiques : la carte cochée suit toujours l'écran. Caméras et statistiques ont des états **indépendants** :
+  demander les statistiques n'ouvre jamais les caméras (« Affiche uniquement les statistiques » depuis « Chatbot »
+  donne Chatbot + statistiques), « uniquement » / « tout sauf » masque l'autre section. Une combinaison sans carte
+  dédiée (Chatbot + statistiques) est un affichage personnalisé, nommé discrètement sous les cartes ; dès que
+  l'écran correspond de nouveau à une carte, elle est cochée. Seule la disposition choisie dans les paramètres est gardée au rechargement ; une demande faite à ClawBot
   est temporaire. La confirmation de ClawBot est écrite d'après l'état réellement appliqué ; une commande invalide
   ne change rien et le dit. Un flux masqué n'est plus demandé au serveur ;
 - **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
@@ -82,6 +84,18 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
 - si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ; **le message suivant est lu comme la
   réponse** et complète la consigne en attente (« Laisse-le en place », « Mets-les sur le plateau jaune ») ;
+- **cartes de sélection** : quand plusieurs objets de la scène correspondent (ou aucun), chaque objet perçu est une
+  carte (nom, taille, position, plateau où il est déjà, identifiant réel `cube-vert-3`, coordonnées) avec un
+  indicateur rond. Sélection **unique** (radio) par défaut ; **multiple** (cases) seulement si l'action peut viser
+  plusieurs objets l'un après l'autre et que la consigne en désigne plusieurs (« Dépose deux cubes verts sur le
+  plateau bleu » : jusqu'à 2). « Confirmer la sélection » envoie les identifiants (`selection` de `POST /run`) ;
+  la consigne reprend sans être relue, l'objet est retrouvé à sa position perçue (`at`), plusieurs objets passent
+  par le rangement objet par objet avec contrôle final (`tri.solve`). Un objet unique et sans ambiguïté ne
+  déclenche aucune question ;
+- **plan d'action animé** : chaque étape suit les événements `steps` du backend (`Context.step`) : en attente
+  (cercle pointillé), en cours (ligne mise en évidence, anneau qui tourne, activité réelle de l'agent en dessous),
+  terminée (coche avec une courte animation), échec (croix et cause), interrompue / annulée (tiret, jamais en vert),
+  inutile (barrée). Les étapes terminées d'un long plan se replient ;
 - **object selection mode** (settings window, kept for the whole conversation): *Sélection manuelle* (default)
   keeps the question above when several objects match; *Bypass All* lets the agent pick the object itself from the
   perceived scene: the user's description first, objects already in a tray excluded, the object designated earlier in

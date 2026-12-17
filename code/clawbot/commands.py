@@ -58,6 +58,10 @@ def display(t: str) -> dict | None:
     # « affiche uniquement le chatbot », « cache tout sauf le chatbot », « only the chat »
     if re.search(rf"\b({CHAT})\b", t) and (re.search(rf"\b({ONLY})\b", t) or re.search(r"\bsauf\b|\bexcept\b", t)):
         return {"cmd": "display", "cameras": False, "stats": False, "feeds": None}
+    # « masque tout sauf les statistiques » = « affiche uniquement les statistiques »
+    rest = re.search(r"\b(tout|everything)\s+(sauf|except)\s+(.+)", t)
+    if rest and hide_any:
+        return display(f"affiche uniquement {rest.group(3)}")
     out: dict = {"cmd": "display", "cameras": None, "stats": None, "feeds": None}
     verb = None
     for c in _clauses(t):
@@ -84,6 +88,14 @@ def display(t: str) -> dict | None:
                     out["feeds"] = {"names": ["all"], "show": True}
     if out["cameras"] is None and out["stats"] is None and out["feeds"] is None:
         return None
+    # « affiche uniquement les statistiques » : the other section goes away, each section keeps its own state
+    # (statistics never bring the cameras with them, and the other way round)
+    if re.search(rf"\b({ONLY})\b", t):
+        cams_on = out["cameras"] is True or bool(out["feeds"] and out["feeds"]["show"])
+        if out["stats"] is True and out["cameras"] is None and not out["feeds"]:
+            out["cameras"] = False
+        elif cams_on and out["stats"] is None:
+            out["stats"] = False
     return out
 
 

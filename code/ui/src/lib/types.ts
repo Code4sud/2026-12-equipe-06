@@ -13,10 +13,41 @@ export interface LogEntry {
   steps?: PlanStep[];
 }
 
-/** One step of the agent's action plan (clawbot Context.step). */
+/**
+ * One step of the agent's action plan (clawbot Context.step), as the backend reports it:
+ * todo (not started), doing (running), done, failed, skipped (left out because the mission already succeeded),
+ * interrupted (running when the mission stopped without failing: a question to the operator, a stop),
+ * cancelled (never started because the mission stopped before it).
+ */
+export type StepState = "todo" | "doing" | "done" | "failed" | "skipped" | "interrupted" | "cancelled";
+
 export interface PlanStep {
   label: string;
-  state: "todo" | "doing" | "done" | "failed" | "skipped";
+  state: StepState;
+  /** short explanation shown under the step (cause of a failure, « En attente de votre réponse ») */
+  detail?: string;
+}
+
+/** One selection card of a clarification: a perceived object, by its real identifier (clawbot choice_card). */
+export interface ChoiceOption {
+  id: string;
+  label: string;
+  kind: "cube" | "boule" | "plateau";
+  color?: string;
+  size?: string;
+  description?: string;
+  /** already placed in a tray */
+  placed?: boolean;
+  /** perceived position, robot frame (m) */
+  xyz?: [number, number];
+}
+
+/** Single choice (radio) or several objects (checkbox), decided by the agent from the instruction and the action. */
+export interface SelectionKind {
+  mode: "single" | "multiple";
+  min: number;
+  max: number;
+  required: boolean;
 }
 
 export interface RunResult {
@@ -24,6 +55,9 @@ export interface RunResult {
   question: string | null;
   /** clickable answers to the question: one per candidate object */
   choices?: string[];
+  /** selection cards for those answers, with the real object identifiers */
+  options?: ChoiceOption[];
+  selection?: SelectionKind;
   steps: string[];
   verification: string | null;
   log: LogEntry[];
@@ -68,6 +102,11 @@ export interface ChatMessage {
   log?: LogEntry[];
   /** answers offered with a question, sent back as a message when clicked */
   choices?: string[];
+  /** selection cards offered with the question (real object identifiers) and the kind of choice */
+  options?: ChoiceOption[];
+  selection?: SelectionKind;
+  /** identifiers confirmed by the operator on those cards */
+  selected?: string[];
   /** mission still running: the log grows as the agent acts */
   live?: boolean;
 }

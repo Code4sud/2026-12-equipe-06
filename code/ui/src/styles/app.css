@@ -283,7 +283,10 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .suggestions--choices { justify-content: flex-start; margin-top: var(--sp-2); }
 .suggestions--choices .suggestion { color: var(--text); }
 
-/* ---------- action plan ---------- */
+/* ---------- action plan ----------
+   Five visual states driven by the agent's step events (lib/plan.ts): pending, running, done, failed, cancelled
+   (+ skipped). Only the running step loops (its spinner); done and failed play one short arrival transition. Every
+   icon sits on the same 16 px circle and the running step's activity line opens in place, so nothing jumps. */
 
 .plan {
   display: flex;
@@ -294,35 +297,199 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
   border-radius: var(--radius-m);
   background: var(--surface);
 }
-.plan__head { display: flex; justify-content: space-between; font-size: var(--fs-caption); font-weight: 600; }
+.plan__head { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-caption); font-weight: 600; }
 .plan__count { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.plan__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-1); }
-.plan__step { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-caption); color: var(--muted); }
+.plan__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+
+.plan__step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: 3px var(--sp-2);
+  margin: 0 calc(-1 * var(--sp-2));
+  border-radius: var(--radius-s);
+  font-size: var(--fs-caption);
+  line-height: 18px;
+  color: var(--muted);
+  transition: background-color 0.24s ease, color 0.24s ease;
+}
+.plan__text { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.plan__label { overflow-wrap: anywhere; }
+
+/* activity / explanation line: opens and closes in place (grid rows 0fr -> 1fr), one line, ellipsis */
+.plan__sub { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.24s ease, opacity 0.24s ease; }
+.plan__sub--on { grid-template-rows: 1fr; opacity: 1; }
+.plan__subtext {
+  min-height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .plan__mark {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
   width: 16px;
   height: 16px;
+  margin-top: 1px;
   border: 1.5px solid var(--border-strong);
   border-radius: 50%;
-  font-size: 10px;
-  line-height: 1;
+  color: var(--accent-fg);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
 }
+
+/* 1. pending: neutral, a discreet dashed ring */
+.plan__mark--pending { border-style: dashed; border-color: var(--border-strong); }
+
+/* 2. running: highlighted row, accent ring; spinning arc when motion is allowed, ring + dot otherwise */
+.plan__step--running {
+  color: var(--text);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.plan__mark--running { border-color: var(--accent); }
+.plan__mark--running::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+/* 3. done: check in a filled circle, short pop + stroke draw on arrival */
 .plan__step--done { color: var(--text); }
-.plan__step--done .plan__mark { background: var(--ok); border-color: var(--ok); color: var(--accent-fg); }
-.plan__step--doing { color: var(--accent); font-weight: 600; }
-/* current step: a ring with a dot, which also reads as "current" when animations are turned off */
-.plan__step--doing .plan__mark { border-color: var(--accent); }
-.plan__step--doing .plan__mark::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-@media (prefers-reduced-motion: no-preference) {
-  .plan__step--doing .plan__mark { border-color: var(--border-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
-}
-.plan__step--failed { color: var(--bad); }
-.plan__step--failed .plan__mark { background: var(--bad); border-color: var(--bad); color: var(--accent-fg); }
+.plan__mark--done { background: var(--ok); border-color: var(--ok); }
+
+/* 4. failed: red mark, soft red row, the cause underneath */
+.plan__step--failed { color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.plan__mark--failed { background: var(--bad); border-color: var(--bad); }
+.plan__step--failed .plan__subtext { color: var(--bad); opacity: 0.9; }
+
+/* 5. cancelled / interrupted: a dash, never green; the label stays readable */
+.plan__mark--cancelled { border-color: var(--warn); color: var(--warn); }
+.plan__step--cancelled { color: var(--muted); }
+.plan__step--cancelled .plan__subtext { color: var(--warn); }
+
+/* skipped (not needed after success): faint dash, struck label */
+.plan__mark--skipped { border-color: var(--border); color: var(--faint); }
+.plan__step--skipped { color: var(--faint); }
 .plan__step--skipped .plan__label { text-decoration: line-through; }
-.plan__bar { height: 4px; border-radius: var(--radius-pill); background: var(--surface-3); overflow: hidden; }
-.plan__bar span { display: block; height: 100%; background: var(--accent); transition: width 0.3s ease; }
+
+/* folded finished steps of a long plan */
+.plan__fold { display: flex; }
+.plan__foldbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 3px var(--sp-2);
+  margin: 0 calc(-1 * var(--sp-2));
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+.plan__foldbtn:hover { color: var(--text); background: var(--surface-2); }
+
+.plan__bar { height: 3px; border-radius: var(--radius-pill); background: var(--surface-3); overflow: hidden; }
+.plan__bar span { display: block; height: 100%; background: var(--accent); transition: width 0.35s ease; }
+.plan--failed .plan__bar span { background: var(--bad); }
+.plan--stopped .plan__bar span { background: var(--warn); }
+.plan--done .plan__bar span { background: var(--ok); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .plan__mark--running { border-color: color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+  .plan__mark--running::after { display: none; }
+  .plan__mark--done { animation: step-pop 0.32s cubic-bezier(0.3, 1.4, 0.5, 1); }
+  .plan__mark--done .plan__tick { stroke-dasharray: 16; animation: step-tick 0.28s 0.08s ease-out backwards; }
+  .plan__mark--failed { animation: step-shake 0.3s ease-out; }
+  .plan__mark--cancelled { animation: step-fade 0.24s ease-out; }
+  .plan__subtext { animation: step-fade 0.24s ease-out; }
+}
+@keyframes step-pop { from { transform: scale(0.6); } }
+@keyframes step-tick { from { stroke-dashoffset: 16; } }
+@keyframes step-shake { 30% { transform: translateX(-1.5px); } 60% { transform: translateX(1.5px); } }
+@keyframes step-fade { from { opacity: 0; } }
+
+/* ---------- clarification: selection cards ---------- */
+
+.choices { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-1); }
+.choices__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sp-2); }
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.choice:hover:not([aria-disabled="true"]) { border-color: var(--border-strong); }
+.choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.choice--on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.choice--blocked { opacity: 0.5; cursor: not-allowed; }
+.choices--closed .choice { cursor: default; }
+.choices--closed .choice:not(.choice--on) { opacity: 0.6; }
+
+.choice__icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+.choice__text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.choice__name { font-size: var(--fs-body); font-weight: 600; line-height: 1.3; }
+.choice__desc { font-size: var(--fs-caption); color: var(--muted); }
+.choice__meta { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.choice__id { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+/* round indicator: empty ring when off; filled (dot for a single choice, check for several) when on */
+.choice__dot {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 6px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  color: var(--accent-fg);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.choice__dot svg { opacity: 0; transform: scale(0.6); transition: opacity 0.16s ease, transform 0.16s ease; }
+.choice--on .choice__dot { border-color: var(--accent); background: var(--accent); }
+.choice--on .choice__dot--single { box-shadow: inset 0 0 0 3px var(--surface); }
+.choice--on .choice__dot svg { opacity: 1; transform: none; }
+
+.choices__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.choices__hint { font-size: var(--fs-caption); color: var(--muted); }
+.choices__confirm {
+  padding: 7px var(--sp-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
+}
+.choices__confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.choices__confirm:disabled { opacity: 0.4; cursor: not-allowed; }
+.choices__confirm:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 560px) {
+  .choices__grid { grid-template-columns: 1fr; }
+  .choices__confirm { width: 100%; }
+}
 
 /* ---------- reasoning ---------- */
 
@@ -664,7 +831,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 @keyframes modal-in { from { opacity: 0; transform: translateY(4px) scale(0.99); } }
 @media (prefers-reduced-motion: reduce) {
   .modal, .modal__box, .msg__note--live, .mic--requesting, .mic--recording { animation: none; }
-  .plan__bar span { transition: none; }
+  .plan__bar span, .plan__step, .plan__mark, .plan__sub, .choice, .choice__dot, .choice__dot svg { transition: none; }
   .layout { transition: none; }
   .drawer-toggle, .drawer-toggle svg, .iconbtn, .reasoning__toggle, .modal__close, .suggestion { transition: none; }
 }

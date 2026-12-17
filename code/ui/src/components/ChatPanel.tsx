@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
 import { tokenRecap } from "../lib/telemetry";
-import { EVENTS, type ChatMessage, type PlanStep } from "../lib/types";
+import { EVENTS, type ChatMessage } from "../lib/types";
+import { ActionPlan } from "./ActionPlan";
+import { ChoicePicker } from "./ChoicePicker";
 import { DICTATION_UI_ENABLED, dictationSupported, useDictation } from "../lib/useDictation";
 
 interface ChatPanelProps {
@@ -10,6 +12,8 @@ interface ChatPanelProps {
   busy: boolean;
   online: boolean;
   onSend: (text: string) => void;
+  /** answer to selection cards: the message they belong to and the real identifiers chosen */
+  onSelect: (messageId: number, ids: string[]) => void;
   /** example instructions shown on the welcome screen (click to edit) */
   suggestions?: string[];
   /** the agent server can transcribe speech (GET /health): shows the microphone button */
@@ -27,6 +31,7 @@ export function ChatPanel({
   busy,
   online,
   onSend,
+  onSelect,
   suggestions = [],
   dictation = false,
 }: ChatPanelProps) {
@@ -122,6 +127,7 @@ export function ChatPanel({
                 message={m}
                 // only the latest question can still be answered
                 onChoose={m === messages[messages.length - 1] && online ? onSend : undefined}
+                onSelect={m === messages[messages.length - 1] && online ? (ids) => onSelect(m.id, ids) : undefined}
               />
             ),
           )}
@@ -241,45 +247,15 @@ export function ChatPanel({
   );
 }
 
-const STEP_STATE: Record<PlanStep["state"], string> = {
-  todo: "à faire",
-  doing: "en cours",
-  done: "fait",
-  failed: "échec",
-  skipped: "abandonné",
-};
-
-/** The agent's action plan for this mission: each step ticked as the arm goes, with the share done. */
-function ActionPlan({ steps }: { steps: PlanStep[] }) {
-  const done = steps.filter((s) => s.state === "done").length;
-  const pct = Math.round((100 * done) / steps.length);
-  return (
-    <section className="plan" aria-label="Plan d'action">
-      <div className="plan__head">
-        <span>Plan d'action</span>
-        <span className="plan__count">
-          {done}/{steps.length}
-        </span>
-      </div>
-      <ol className="plan__list">
-        {steps.map((s, i) => (
-          <li key={i} className={`plan__step plan__step--${s.state}`} aria-current={s.state === "doing" ? "step" : undefined}>
-            <span className="plan__mark" aria-hidden="true">
-              {s.state === "done" ? "✓" : s.state === "failed" ? "✕" : s.state === "skipped" ? "–" : ""}
-            </span>
-            <span className="plan__label">{s.label}</span>
-            <span className="sr-only"> ({STEP_STATE[s.state]})</span>
-          </li>
-        ))}
-      </ol>
-      <div className="plan__bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Avancement">
-        <span style={{ width: `${pct}%` }} />
-      </div>
-    </section>
-  );
-}
-
-function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: (text: string) => void }) {
+function AgentMessage({
+  message,
+  onChoose,
+  onSelect,
+}: {
+  message: ChatMessage;
+  onChoose?: (text: string) => void;
+  onSelect?: (ids: string[]) => void;
+}) {
   const [open, setOpen] = useState(false);
   const log = message.log ?? [];
   // the reasoning is the explanation itself: always shown, as it arrives;
@@ -288,6 +264,8 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
   const technical = log.filter((e) => e.event !== "reasoning" && e.event !== "steps");
   const plan = log.findLast((e) => e.event === "steps")?.steps;
   const last = log[log.length - 1];
+  // what the agent is doing right now, from its latest journal entry: shown under the running step
+  const current = message.live ? log.findLast((e) => e.event !== "steps") : undefined;
   const textClass = message.kind ? `msg__text msg__text--${message.kind}` : "msg__text";
 
   return (
@@ -295,7 +273,9 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
       <div className="msg__agent">
         <Logo size={24} />
         <div className="msg__body">
-          {plan && plan.length > 0 && <ActionPlan steps={plan} />}
+          {plan && plan.length > 0 && (
+            <ActionPlan steps={plan} live={Boolean(message.live)} activity={current?.detail} />
+          )}
 
           {reasoning.length > 0 && (
             <ol className="thoughts" aria-live="polite">
@@ -311,14 +291,24 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
           )}
 
           {message.live ? (
+            // a running plan step already shows the current activity: no second live line
+            plan?.some((s) => s.state === "doing") ? null : (
             <div className="msg__note msg__note--live">
               {last ? `${EVENTS[last.event] ?? last.event} : ${last.detail}` : "L'agent observe la scène…"}
             </div>
+            )
           ) : (
             <div className={textClass}>{message.text}</div>
           )}
 
-          {onChoose && message.choices && message.choices.length > 0 && (
+          {message.options && message.options.length > 0 ? (
+            <ChoicePicker
+              options={message.options}
+              kind={message.selection}
+              onConfirm={onSelect}
+              confirmed={message.selected}
+            />
+          ) : onChoose && message.choices && message.choices.length > 0 && (
             <div className="suggestions suggestions--choices" role="group" aria-label="Préciser l'objet">
               {message.choices.map((c) => (
                 <button key={c} className="suggestion" onClick={() => onChoose(c)}>

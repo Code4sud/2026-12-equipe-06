@@ -14,6 +14,7 @@ class Session:
         self._lock = threading.Lock()
         self._rules: list[dict] = []  # règles annoncées (« les grands cubes vont sur le plateau rouge »)
         self.pending: dict | None = None  # {"consigne", "question", "goal"?, "missing"?} : question posée, sans réponse
+        self.focus: dict | None = None  # last object an instruction designated (conversation context for Bypass All)
 
     @property
     def rules(self) -> list[dict]:

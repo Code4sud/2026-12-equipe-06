@@ -100,6 +100,7 @@ class SimContext(Context):
         self.sim = copy.deepcopy(scene)
         self.rng, self.noise = rng, noise or Noise()
         self.held: dict | None = None
+        self.gripper_at: tuple[float, float] = (0.0, 0.0)
         self.stats = {"saisies": 0, "saisies_ratees": 0, "depots": 0, "bousculades": 0, "glissades": 0,
                       "perceptions": 0}
         super().__init__(cfg, run_dir, on_event, session)
@@ -112,6 +113,10 @@ class SimContext(Context):
 
     def park(self) -> None:
         pass
+
+    def gripper_xy(self) -> tuple[float, float]:
+        # the simulation has no arm model: the parked gripper is taken at the robot base unless a test places it
+        return self.gripper_at
 
     def observe(self, label: str) -> dict:
         self.stats["perceptions"] += 1
@@ -211,8 +216,12 @@ def render(scene: dict) -> bytes:
 
 
 def conversation(cfg: Config, messages: list[str], scene: dict, seed: int = 0, noise: Noise | None = None,
-                 oreus: bool = True, on_event=None, run_dir: Path | None = None) -> tuple[list[dict], SimContext]:
-    """Envoie les messages l'un après l'autre à l'agent, sur une même scène et une même mémoire de conversation."""
+                 oreus: bool = True, on_event=None, run_dir: Path | None = None,
+                 selection_mode: str | list[str] = "manual") -> tuple[list[dict], SimContext]:
+    """Envoie les messages l'un après l'autre à l'agent, sur une même scène et une même mémoire de conversation.
+
+    selection_mode: one mode for the whole conversation, or one per message (the UI may switch it between messages)."""
+    modes = [selection_mode] * len(messages) if isinstance(selection_mode, str) else list(selection_mode)
     cfg = cfg if oreus else dataclasses.replace(cfg, oreus_api_key="")
     run_dir = run_dir or Path(tempfile.mkdtemp(prefix="clawbot-dryrun-"))
     rng, session = random.Random(seed), Session()
@@ -225,7 +234,7 @@ def conversation(cfg: Config, messages: list[str], scene: dict, seed: int = 0, n
         if ctx:
             new.stats = ctx.stats
         ctx = new
-        reports.append(run_mission(cfg, msg, ctx=ctx))
+        reports.append(run_mission(cfg, msg, ctx=ctx, selection_mode=modes[i - 1]))
     return reports, ctx
 
 

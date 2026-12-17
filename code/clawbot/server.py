@@ -1,7 +1,8 @@
 """Serveur de l'interface ClawBot (code/ui) : missions de l'agent ClawBot, relais vers la sandbox.
 
   GET  /health          -> {"status", "robot_url" par défaut, "scenarios"}
-  POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?}  -> flux NDJSON
+  POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?, "selection_mode"?}  -> flux NDJSON
+                        selection_mode : "manual" (défaut, l'agent demande lequel) ou "bypass" (il choisit seul)
                         l'instruction peut être une commande (commands.py) : « Charge le scénario S3 » charge la scène,
                         « Masque la caméra pince » rend {"ui": {"cameras", "show"}} sans toucher au bras
   GET  /robot-state     -> relais de GET /state/robot (la sandbox n'envoie pas d'en-têtes CORS)
@@ -24,6 +25,7 @@ import queue
 import threading
 import time
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 import cv2
@@ -57,6 +59,8 @@ class RunRequest(BaseModel):
     robot_url: str | None = None
     scenario: str | None = None
     seed: int | None = None
+    # object selection mode chosen under the chat input; sent with every instruction so the UI stays the reference
+    selection_mode: Literal["manual", "bypass"] = "manual"
 
 
 def to_entry(e: dict) -> dict:
@@ -238,7 +242,8 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
                 text = autonomie.remember(memo, session)
                 return reply(text, detail=f"mémoire des règles : {autonomie.describe_goal(memo)}")
         if cmd is None:
-            return stream(req.robot_url, consigne=req.instruction, sid=req.scenario, seed=req.seed)
+            return stream(req.robot_url, consigne=req.instruction, sid=req.scenario, seed=req.seed,
+                          selection_mode=req.selection_mode)
         if cmd["cmd"] == "question":
             return reply(cmd["text"], ok=False, question=cmd["text"])
         if cmd["cmd"] == "camera":
@@ -250,7 +255,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
                          detail=f"commande d'affichage : {cmd['cameras']} -> {'visible' if cmd['show'] else 'masquée'}")
         return stream(req.robot_url, consigne=None, sid=cmd["id"], seed=req.seed)  # charger un scénario
 
-    def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None) -> dict:
+    def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None, selection_mode="manual") -> dict:
         import random
         from . import dryrun
         from .run import run_mission
@@ -261,7 +266,7 @@ def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
                                 pace=1.5)
         sim["ctx"] = ctx
         try:
-            return run_mission(run_cfg, consigne, ctx=ctx)
+            return run_mission(run_cfg, consigne, ctx=ctx, selection_mode=selection_mode)
         finally:
             sim["scene"] = ctx.sim
 

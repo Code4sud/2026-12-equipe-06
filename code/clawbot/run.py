@@ -12,7 +12,8 @@ from .api import APIError, RobotAPI
 from .calibration import Calibration
 from . import challenges
 from .challenges import autonomie, manipulation, tri
-from .challenges.manipulation import Ambiguity, canon, describe, describe_scene, precise, fits, same_sort, select
+from .challenges.manipulation import (MANUAL, SELECTION_MODES, Ambiguity, canon, describe, describe_scene, fits,
+                                      precise, same_sort, select)
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
@@ -25,6 +26,7 @@ class Context:
         self.cfg = cfg
         self.on_event = on_event  # diffusion en direct du journal (interface)
         self.session = session or Session()  # règles annoncées, question en attente
+        self.selection_mode = MANUAL  # object selection: "manual" asks which one, "bypass" lets the agent decide
         self.dir = run_dir
         run_dir.mkdir(parents=True, exist_ok=True)
         self.events: list[dict] = []
@@ -129,6 +131,16 @@ class Context:
     def park(self) -> None:
         self.robot.joints(**self.cfg.park_joints)
 
+    def gripper_xy(self) -> tuple[float, float] | None:
+        """Gripper tip (x, y) in the robot frame, from the last known joints (the parked pose when the scene was
+        observed) through the API's forward kinematics; None if unknown, so Bypass All asks instead of guessing."""
+        try:
+            p, _ = self.robot.kin.frame(self.robot.joints_known or self.cfg.park_joints)
+            return float(p[0]), float(p[1])
+        except Exception as e:
+            self.log("perception", f"position de la pince inconnue ({str(e)[:120]})")
+            return None
+
     def prepare(self, sid: str, seed: int | None) -> None:
         """Recharger le scénario remet sa scène à l'état initial (pas de /sandbox/reset)."""
         self.log("scénario", f"chargement {sid} (seed {seed})")
@@ -220,18 +232,24 @@ def run_scenario(cfg: Config, sid: str, seed: int | None = None, consigne: str |
 
 
 def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed: int | None = None,
-                on_event=None, session: Session | None = None, ctx: Context | None = None) -> dict:
+                on_event=None, session: Session | None = None, ctx: Context | None = None,
+                selection_mode: str = MANUAL) -> dict:
     """Une mission : charge le scénario sid s'il est donné, sinon agit sur la scène présente.
 
     Comprendre -> percevoir -> planifier/agir -> vérifier. Sans consigne, se contente de charger et d'observer la scène
     (« Charge le scénario S3 »). Une consigne de mémoire (« Les grands cubes vont sur le plateau rouge ») ne touche pas
     au bras. Une question posée reste en attente dans la session : le message suivant y répond.
     ctx : contexte déjà construit (simulation, dryrun.py) ; par défaut, le bras de la sandbox.
+    selection_mode : "manual" (ask which object when several match) or "bypass" (the agent picks it from the scene).
     """
+    if selection_mode not in SELECTION_MODES:
+        raise ValueError(f"unknown selection mode: {selection_mode!r}")
     sc = SCENARIOS.get(sid)
     run_dir = ctx.dir if ctx else Path(cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-{sid or 'scene'}-seed{seed}"
     ctx = ctx or Context(cfg, run_dir, on_event, session)
-    report = {"scenario": sid, "seed": seed, "consigne": consigne, "dossier": str(run_dir)}
+    ctx.selection_mode = selection_mode
+    report = {"scenario": sid, "seed": seed, "consigne": consigne, "dossier": str(run_dir),
+              "selection_mode": selection_mode}
     t0 = time.time()
     goal = None
     try:

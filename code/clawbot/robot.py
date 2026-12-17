@@ -20,6 +20,8 @@ class MotionError(RuntimeError):
 
 
 class Robot:
+    MOVE_PATIENCE = 60.0  # s : durée max des renvois d'un mouvement refusé par un 500 transitoire
+
     def __init__(self, api: RobotAPI, settle_timeout: float = 30.0, log=print):
         self.api = api
         self.settle_timeout = settle_timeout
@@ -113,15 +115,17 @@ class Robot:
                 raise MotionError("articulations courantes inconnues : impossible d'envoyer un mouvement articulaire partiel sûr")
         # la spec remet à leur valeur par défaut les articulations omises : on envoie toujours les 5
         body = {**(self.joints_known or {}), **target}
-        try:
-            r = self.api.move_joints(**body)
-        except APIError as e:
-            # constaté : 500 transitoire sur une cible valide (acceptée plus tard), robot encore occupé par la pince
-            if "-> 500" not in str(e):
-                raise
-            self.log(f"mouvement refusé ({e}) : attente que le robot soit libre, puis nouvel essai")
-            self.wait_idle()
-            r = self.api.move_joints(**body)
+        # constaté : 500 transitoire sur une cible valide, acceptée jusqu'à ~30 s plus tard (cible absolue : renvoi sans danger)
+        deadline = time.time() + self.MOVE_PATIENCE
+        while True:
+            try:
+                r = self.api.move_joints(**body)
+                break
+            except APIError as e:
+                if "-> 500" not in str(e) or time.time() > deadline:
+                    raise
+                self.log(f"mouvement refusé ({e}) : attente que le robot soit libre, puis nouvel essai")
+                self.wait_idle()
         self._check(r, f"articulations {target}", body)
         return self.wait_settled()
 

@@ -169,3 +169,27 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
         route["/camera/{name}"]("top", "file:///etc/passwd")
     with pytest.raises(HTTPException):
         route["/camera/{name}"]("../state", "http://sandbox")
+
+
+def test_move_rejected_by_transient_500_is_resent(monkeypatch):
+    from clawbot import robot as robot_mod
+    from clawbot.api import APIError, JOINTS
+    monkeypatch.setattr(robot_mod.time, "sleep", lambda s: None)
+    calls = {"n": 0}
+
+    class FakeAPI:
+        def move_joints(self, **body):
+            calls["n"] += 1
+            if calls["n"] <= 3:  # plus de refus qu'un seul renvoi n'en absorbait
+                raise APIError("POST /move/joints/manipulator -> 500: Internal Server Error")
+            return {"sucess": True}
+
+        def state(self):
+            raise APIError("GET /state/robot -> 500")
+
+    rb = robot_mod.Robot(FakeAPI(), log=lambda m: None)
+    rb.joints_known = {j: 0.0 for j in JOINTS}
+    monkeypatch.setattr(rb, "_check", lambda *a: None)
+    monkeypatch.setattr(rb, "wait_settled", lambda: None)
+    rb.joints(**{j: 1.0 for j in JOINTS})
+    assert calls["n"] == 4

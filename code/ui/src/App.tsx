@@ -250,7 +250,7 @@ export default function App() {
               className="scenario__load"
               onClick={() => loadScenario(scenario)}
               disabled={busy || !connected || !scenario}
-              title="Remet la sandbox à zéro et charge ce scénario"
+              title="Recharge ce scénario : la scène revient à son état initial"
             >
               Charger
             </button>

@@ -99,8 +99,8 @@ def run_calibration(cfg, points=None, log=print) -> Calibration:
     out.mkdir(parents=True, exist_ok=True)
     api = RobotAPI(cfg.api_url, log_path=out / "api.jsonl")
     rb = Robot(api, log=log)
-    _, dt = api.reset_and_wait()  # scène vide : seul le bras change sur la carte de profondeur
-    log(f"sandbox remise à zéro ({dt:.0f} s)")
+    # scène présente, sans /sandbox/reset : la pointe est repérée par différence de profondeur avec la pose
+    # repliée, donc les objets immobiles ne gênent pas (une table peu encombrée évite qu'un cube soit heurté)
     rb.ensure_ready()
     rb.gripper(cfg.gripper_closed)
     rb.joints(**cfg.park_joints)

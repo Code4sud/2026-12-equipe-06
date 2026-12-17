@@ -107,19 +107,13 @@ class RobotAPI:
     def load_scenario(self, scenario_id: str, seed: int | None = None) -> dict:
         return self._call("POST", f"/sandbox/scenario/{scenario_id}", {"seed": seed}, timeout=120)
 
-    def reset(self) -> dict:
-        return self._call("POST", "/sandbox/reset", timeout=300)
+    def load_and_wait(self, scenario_id: str, seed: int | None, wait_s: float = 420) -> tuple[dict | None, float]:
+        """(Re)charge un scénario puis attend que la simulation réponde. Rend (réponse, secondes d'attente).
 
-    def reset_and_wait(self, wait_s: float = 420) -> tuple[dict | None, float]:
-        """Vide la scène et attend le redémarrage de la simulation. Rend (réponse du reset, secondes d'attente).
-
-        Constaté : /sandbox/reset répond {"sucess": false} tout de suite mais redémarre bien la simulation, et
+        Recharger un scénario remet sa scène à l'état initial : c'est le seul « reset » utilisé (pas de /sandbox/reset).
         /state/robot reste en 500 tant que le bras est dans sa pose d'accueil : on attend donc la caméra."""
         t0 = time.time()
-        try:
-            r = self.reset()
-        except APIError as e:
-            r = {"erreur": str(e)}
+        r = self.load_scenario(scenario_id, seed)
         time.sleep(5)
         while time.time() - t0 < wait_s:
             try:
@@ -127,4 +121,4 @@ class RobotAPI:
                 return r, time.time() - t0
             except APIError:
                 time.sleep(5)
-        raise APIError(f"la sandbox ne répond plus {wait_s:.0f} s après /sandbox/reset")
+        raise APIError(f"la sandbox ne répond plus {wait_s:.0f} s après le chargement de {scenario_id}")

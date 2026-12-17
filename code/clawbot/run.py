@@ -71,12 +71,11 @@ class Context:
     def park(self) -> None:
         self.robot.joints(**self.cfg.park_joints)
 
-    def prepare(self) -> None:
-        """Charger un scénario n'efface pas toujours les objets du précédent (accumulation, cubes manquants) :
-        on vide la scène avant chaque chargement."""
-        self.log("scénario", "remise à zéro de la sandbox")
-        r, dt = self.api.reset_and_wait()
-        self.log("scénario", f"sandbox prête après {dt:.0f} s (réponse du reset : {r})")
+    def prepare(self, sid: str, seed: int | None) -> None:
+        """Recharger le scénario remet sa scène à l'état initial (pas de /sandbox/reset)."""
+        self.log("scénario", f"chargement {sid} (seed {seed})")
+        r, dt = self.api.load_and_wait(sid, seed)
+        self.log("scénario", f"scène prête après {dt:.0f} s (réponse : {r})")
 
     def observe_stable(self, label: str, tries: int = 10) -> dict:
         """Les objets d'un scénario apparaissent en hauteur et tombent : on attend deux perceptions identiques."""
@@ -164,9 +163,7 @@ def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed:
     t0 = time.time()
     try:
         if sid:
-            ctx.prepare()
-            ctx.log("scénario", f"chargement {sid} (seed {seed})")
-            ctx.api.load_scenario(sid, seed)
+            ctx.prepare(sid, seed)
         ctx.think("Je replie le bras sur le côté pour qu'il ne masque pas la table à la caméra du dessus.")
         ctx.park()
         initial = ctx.observe_stable("scène de référence")

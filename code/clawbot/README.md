@@ -47,7 +47,7 @@ python -m pytest tests/test_clawbot.py -q   # tests hors ligne
 `python -m clawbot serve` sert l'interface construite dans `code/ui/dist` et la relie à l'agent :
 
 - l'adresse de la sandbox est préremplie depuis la configuration ;
-- **Charger** remet la sandbox à zéro et charge le scénario choisi (S1, S2), puis décrit la scène vue ;
+- **Charger** (re)charge le scénario choisi (S1, S2), ce qui remet sa scène à l'état initial, puis décrit la scène vue ;
 - une consigne tapée dans le chat est exécutée sur la scène présente (sans rechargement) ; les consignes
   officielles sont proposées en suggestions ;
 - **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
@@ -111,11 +111,11 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
 | Planifier | `challenges/manipulation.py:solve` | — |
 | Agir | `robot.py`, `kinematics.py` | `/move/pose/manipulator`, `/move/joints/manipulator`, `/move/gripper`, `/kinematics/forward`, `/state/robot`, `/move/stop` |
 | Vérifier | `challenges/manipulation.py`, `run.py:evaluate` | `/image/gripper/rgb`, `/image/top/*` |
-| Préparer | `run.py:Context.prepare` | `/sandbox/reset`, `/sandbox/scenario/{id}` |
+| Préparer | `run.py:Context.prepare` | `/sandbox/scenario/{id}` |
 
 - **Détection** : cubes = couleur saturée, plateaux = même teinte pâle. Taille d'un cube = sa hauteur sur la carte de
   profondeur (25 mm petit, 35 mm grand). Gauche/droite = l'image de la caméra du dessus.
-- **Calibration** : aucun paramètre caméra n'est documenté. Après un reset (scène vide), le bras va à une grille de
+- **Calibration** : aucun paramètre caméra n'est documenté. Sur la scène présente, le bras va à une grille de
   positions (`/move/pose`, qui refuse tout au-delà de ~0,3 m) ; sa pointe réelle est donnée par `/kinematics/forward`,
   sa position image par la carte de profondeur. Modèle sténopé physique : centre optique au milieu de l'image, focale
   unique (trouvée : 914 px, soit 70° de champ) et pose de la caméra par Kabsch. Un ajustement libre à 12 coefficients
@@ -131,8 +131,9 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
   tournures libres passent (« le gros cube doré dans le bac le plus à droite »). La réponse est validée : seules les
   valeurs que la perception sait reconnaître sont acceptées. L'agent ne choisit ni objet ni mouvement : la sélection
   reste déterministe (`select`). Oreus injoignable ou réponse invalide : analyse par règles, signalée dans le journal.
-- **Préparation** : avant chaque scénario, `/sandbox/reset` vide la scène (sinon les objets des chargements précédents
-  restent), puis le scénario est chargé ; on attend que les objets aient fini de tomber (deux perceptions identiques).
+- **Préparation** : avant chaque scénario, on le recharge (`/sandbox/scenario/{id}`), ce qui remet sa scène à l'état
+  initial ; `/sandbox/reset` n'est pas utilisé. On attend que la caméra réponde, puis que les objets aient fini de
+  tomber (deux perceptions identiques).
 - **Vérification** : après la saisie, la caméra de pince doit montrer la couleur du cube entre les mâchoires (le bras
   n'est pas replié cube en main) ; en cas d'échec, nouvelle perception et nouvel essai (3 au plus). Après le dépôt, le
   cube doit être dans le plateau.

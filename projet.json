@@ -7,5 +7,5 @@
   "stack": ["Python", "FastAPI", "OpenCV", "NumPy", "Oreus", "React", "TypeScript", "Vite", "Docker", "pytest"],
   "demo": "http://146.59.131.64:8100/",
   "video": "",
-  "captures": ["captures/s1-avant.jpg", "captures/s1-apres.jpg", "captures/s8-avant.jpg", "captures/s8-apres.jpg"]
+  "captures": ["captures/clawbot-accueil.jpg", "captures/clawbot-question.jpg", "captures/clawbot-plan.jpg", "captures/clawbot-controle.jpg", "captures/s2-perception-avant.jpg", "captures/s2-camera-pince.jpg", "captures/s2-controle-final.jpg", "captures/s1-avant.jpg", "captures/s1-apres.jpg", "captures/s8-avant.jpg", "captures/s8-apres.jpg"]
 }

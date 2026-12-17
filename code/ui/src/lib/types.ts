@@ -1,0 +1,72 @@
+/** Types shared between the agent server, the sandbox and the UI. */
+
+export interface LogEntry {
+  ts: number;
+  event: string;
+  detail: string;
+}
+
+export interface RunResult {
+  ok: boolean;
+  question: string | null;
+  steps: string[];
+  verification: string | null;
+  log: LogEntry[];
+  error?: string;
+}
+
+/**
+ * iQANTO sandbox state (GET /state/robot), reduced to what the UI shows.
+ * API units: x/y/z in metres, roll/pitch/yaw and gripper angle in degrees.
+ * A null field means "not provided by the source": the UI shows "—"
+ * rather than a made-up zero.
+ */
+export interface RobotState {
+  connected: boolean;
+  mode: string;
+  moving: boolean;
+  state: string;
+  x: number;
+  y: number;
+  z: number;
+  roll: number | null;
+  pitch: number | null;
+  yaw: number | null;
+  /** gripper angle in degrees (0 to ~95), not an opening ratio */
+  gripper: number | null;
+}
+
+/** One message in the conversation thread (operator or agent). */
+export interface ChatMessage {
+  id: number;
+  role: "user" | "agent";
+  kind?: "ok" | "bad" | "ask" | "info";
+  text: string;
+  /** reasoning log attached to this message */
+  log?: LogEntry[];
+  /** mission still running: the log grows as the agent acts */
+  live?: boolean;
+}
+
+/** One line of the NDJSON stream sent by POST /run and POST /scenario. */
+export type StreamLine = ({ type: "log"; entry: LogEntry }) | ({ type: "result" } & RunResult);
+
+/** Sandbox scenario the agent server can load (GET /health). */
+export interface Scenario {
+  id: string;
+  consigne: string;
+}
+
+/** Labels for the agent log events. */
+export const EVENTS: Record<string, string> = {
+  reasoning: "Raisonnement",
+  perception: "Perception",
+  intent: "Intention",
+  plan: "Plan",
+  command: "Commande",
+  observation: "Observation",
+  verification: "Vérification",
+  status: "État",
+  failure: "Échec",
+  question: "Question",
+};

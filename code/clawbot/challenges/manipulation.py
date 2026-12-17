@@ -1,0 +1,251 @@
+"""Défi 1 — Manipulation : détection puis pick & place d'un cube désigné vers un plateau désigné.
+
+Consignes couvertes (et leurs variantes) : « Dépose le [grand|petit] cube <couleur> [le plus à droite|gauche]
+sur le plateau <couleur|de droite|de gauche|du milieu> », « Prends le cube <couleur> ».
+Tout vient de la perception : aucune position, aucun identifiant d'objet n'est connu à l'avance.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+import numpy as np
+
+from ..perception import point_in_tray
+
+COLORS = {"bleu": "bleu", "rouge": "rouge", "jaune": "jaune", "vert": "vert"}
+SIZES = {"grand": "grand", "gros": "grand", "petit": "petit"}
+
+
+class Ambiguity(Exception):
+    """La consigne désigne plusieurs objets, ou aucun : on demande au lieu d'agir."""
+
+
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFD", s.lower())
+    return "".join(c for c in s if unicodedata.category(c) != "Mn")
+
+
+def _spec(text: str) -> dict:
+    spec = {}
+    for w in re.findall(r"[a-z]+", text):
+        root = re.sub(r"(e?s|e)$", "", w)  # bleues -> bleu, grands -> grand, petite -> petit
+        if root in COLORS or w in COLORS:
+            spec["color"] = COLORS.get(root) or COLORS[w]
+        if root in SIZES or w in SIZES:
+            spec["size"] = SIZES.get(root) or SIZES[w]
+    if "droite" in text:
+        spec["side"] = "droite"
+    elif "gauche" in text:
+        spec["side"] = "gauche"
+    elif "milieu" in text or "centr" in text:
+        spec["side"] = "milieu"
+    return spec
+
+
+def parse(instruction: str) -> dict:
+    t = _norm(instruction)
+    m = re.search(r"\b(sur|dans)\b", t)
+    cube_txt, tray_txt = (t[:m.start()], t[m.end():]) if m else (t, "")
+    if "cube" not in cube_txt:
+        raise Ambiguity("je ne trouve pas de cube dans la consigne")
+    goal = {"action": "place" if tray_txt else "take", "cube": _spec(cube_txt)}
+    if tray_txt:
+        if "plateau" not in tray_txt:
+            raise Ambiguity("la destination n'est pas un plateau")
+        goal["tray"] = _spec(tray_txt)
+    return goal
+
+
+ALLOWED = {"color": set(COLORS.values()), "size": {"petit", "grand"}, "side": {"gauche", "droite", "milieu"}}
+
+
+def from_llm(answer: dict) -> dict:
+    """Valide l'objectif rendu par l'agent Oreus : seules passent les valeurs que la perception sait reconnaître."""
+    if "question" in answer:
+        raise Ambiguity(str(answer["question"]))
+    action = answer.get("action")
+    if action not in ("place", "take"):
+        raise ValueError(f"action inconnue : {action!r}")
+    goal = {"action": action}
+    for key in ("cube", "tray") if action == "place" else ("cube",):
+        spec = answer.get(key)
+        if not isinstance(spec, dict):
+            raise ValueError(f"{key} manquant dans {answer}")
+        spec = {k: v for k, v in spec.items() if v is not None}
+        for k, v in spec.items():
+            if v not in ALLOWED.get(k, ()) or (key == "tray" and k == "size"):
+                raise ValueError(f"{key}.{k} = {v!r} non reconnu")
+        goal[key] = spec
+    return goal
+
+
+def select(objs: list[dict], spec: dict, what: str) -> dict:
+    """Filtre par couleur/taille, puis départage par côté (gauche/droite = image du dessus)."""
+    cands = [o for o in objs if all(o.get(k) == v for k, v in spec.items() if k in ("color", "size"))]
+    cands.sort(key=lambda o: o["px"][0])
+    side = spec.get("side")
+    if cands and side == "gauche":
+        cands = cands[:1]
+    elif cands and side == "droite":
+        cands = cands[-1:]
+    elif cands and side == "milieu":
+        if len(cands) % 2 == 0:
+            raise Ambiguity(f"pas de {what} au milieu parmi {len(cands)}")
+        cands = [cands[len(cands) // 2]]
+    if not cands:
+        raise Ambiguity(f"aucun {what} ne correspond à {spec} dans la scène")
+    if len(cands) > 1:
+        raise Ambiguity(f"{len(cands)} {what}s correspondent à {spec} : lequel ? ({', '.join(o['id'] for o in cands)})")
+    return cands[0]
+
+
+SIDE_TXT = {"gauche": "le plus à gauche", "droite": "le plus à droite", "milieu": "du milieu"}
+
+
+def describe(spec: dict, what: str) -> str:
+    """{'color': 'jaune', 'size': 'grand'} -> « le grand cube jaune » (pour expliquer, pas pour décider)."""
+    words = ["le"] + ([spec["size"]] if spec.get("size") else []) + [what] + ([spec["color"]] if spec.get("color") else [])
+    if spec.get("side"):
+        words.append(SIDE_TXT[spec["side"]] if what == "cube" or spec.get("color") else
+                     {"gauche": "de gauche", "droite": "de droite", "milieu": "du milieu"}[spec["side"]])
+    return " ".join(words)
+
+
+def describe_goal(goal: dict) -> str:
+    cube = describe(goal["cube"], "cube")
+    return f"déposer {cube} sur {describe(goal['tray'], 'plateau')}" if goal["action"] == "place" else f"prendre {cube}"
+
+
+def describe_scene(scene: dict) -> str:
+    cubes = ", ".join(f"{c['size']} {c['color']}" for c in scene["cubes"]) or "aucun"
+    trays = ", ".join(t["color"] for t in scene["trays"]) or "aucun"
+    return f"{len(scene['cubes'])} cube(s) ({cubes}) et {len(scene['trays'])} plateau(x) ({trays})"
+
+
+def explain_choice(objs: list[dict], spec: dict, what: str, chosen: dict) -> str:
+    """Pourquoi select() a retenu cet objet, en une phrase."""
+    attrs = {k: v for k, v in spec.items() if k in ("color", "size")}
+    cands = [o for o in objs if all(o.get(k) == v for k, v in attrs.items())]
+    plural = what + ("x" if what.endswith("au") else "s")
+    if not attrs:
+        head = f"La consigne ne donne pas la couleur du {what} : je compare les {len(cands)} {plural} visibles"
+    else:
+        head = f"Parmi les {len(objs)} {plural} visibles, {len(cands)} " \
+               f"{'correspond' if len(cands) == 1 else 'correspondent'} à « {describe(attrs, what)[3:]} »"
+    if len(cands) > 1 and spec.get("side"):
+        return f"{head} ; la consigne dit « {SIDE_TXT[spec['side']]} » : je prends celui-là sur l'image du dessus ({chosen['id']})."
+    return f"{head} : c'est {chosen['id']}, sans ambiguïté."
+
+
+def find_same(scene: dict, cube: dict, max_dist: float = 0.03) -> dict | None:
+    """Retrouve un cube (même couleur et taille) près de sa position précédente."""
+    best = None
+    for c in scene["cubes"]:
+        if c["color"] == cube["color"] and c["size"] == cube["size"]:
+            d = ((c["xyz"][0] - cube["xyz"][0]) ** 2 + (c["xyz"][1] - cube["xyz"][1]) ** 2) ** 0.5
+            if d <= max_dist and (best is None or d < best[0]):
+                best = (d, c)
+    return best[1] if best else None
+
+
+# géométrie de prise (m) : la pointe donnée par la cinématique est le bout de la mâchoire FIXE
+GRASP_HEIGHT = 0.020   # pointe 2 cm au-dessus de la surface : les mâchoires descendent ~1,6 cm plus bas ;
+                       # plus bas, elles touchent la table et MoveIt refuse ensuite tout mouvement (départ en collision)
+JAW_OFFSET = 0.004     # demi-épaisseur de la mâchoire fixe : du repère pointe à sa face de serrage
+APPROACH = 0.05        # marge d'approche au-dessus de l'objet
+RELEASE_GAP = 0.006    # le cube est lâché quelques mm au-dessus du plateau
+HELD_MIN = 0.22        # part minimale de la couleur du cube entre les mâchoires (caméra de pince)
+
+
+def jaw_pose(rb, center_xy, z_tip: float, side: float, yaw: float) -> dict:
+    """Articulations qui mettent le cube (centre center_xy) entre les mâchoires, pince verticale.
+
+    La mâchoire mobile s'ouvre vers -x local : la mâchoire fixe doit longer une face du cube,
+    donc la pointe est décalée du centre d'un demi-côté dans ce sens.
+    """
+    _, R = rb.plan(center_xy[0], center_xy[1], z_tip, yaw)
+    open_dir = -R[:2, 0] / max(np.linalg.norm(R[:2, 0]), 1e-6)
+    tip = np.array(center_xy) - open_dir * (side / 2 + JAW_OFFSET)
+    q, _ = rb.plan(tip[0], tip[1], z_tip, yaw)
+    return q
+
+
+def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
+    """Comprendre -> percevoir -> planifier -> agir -> vérifier, avec reprise sur échec de saisie."""
+    cfg, rb = ctx.cfg, ctx.robot
+    cube = select(scene["cubes"], goal["cube"], "cube")
+    tray = select(scene["trays"], goal["tray"], "plateau") if goal["action"] == "place" else None
+    ctx.log("décision", f"cube visé : {cube['id']} en {cube['xyz']}" + (f", plateau visé : {tray['id']} en {tray['xyz']}" if tray else ""))
+    ctx.think(explain_choice(scene["cubes"], goal["cube"], "cube", cube))
+    if tray:
+        ctx.think(explain_choice(scene["trays"], goal["tray"], "plateau", tray))
+
+    side = cfg.cube_large if cube["size"] == "grand" else cfg.cube_small
+    for attempt in range(1, max_attempts + 1):
+        x, y, z_top = cube["xyz"]
+        yaw = -cube["yaw_img_deg"] % 90  # image -> robot : les axes sont échangés et inversés
+        q_grasp = jaw_pose(rb, (x, y), cfg.z_table + GRASP_HEIGHT, side, yaw)
+        q_above = jaw_pose(rb, (x, y), z_top + APPROACH, side, yaw)
+        ctx.log("plan", f"essai {attempt} : saisie du cube centré en ({x:.3f}, {y:.3f}), mâchoires à {yaw:.0f}°")
+        ctx.think(f"{'Premier essai' if attempt == 1 else f'Essai {attempt}'} : le cube ({side * 1000:.0f} mm de côté) est à "
+                  f"{x * 100:.1f} cm devant et {y * 100:+.1f} cm de côté, tourné de {yaw:.0f}°. J'aligne les mâchoires "
+                  f"sur ses faces, j'approche par le dessus puis je descends à {GRASP_HEIGHT * 100:.0f} cm de la table "
+                  f"pour ne pas la toucher.")
+        rb.gripper(cfg.gripper_open)
+        rb.go(q_above, "au-dessus du cube :")
+        rb.go(q_grasp, "en position de saisie :")
+        angle = rb.gripper(cfg.gripper_closed)
+        rb.go(q_above, "cube levé :")
+        # vérification par la caméra de pince : on ne replie PAS le bras cube en main (le cube accroche le rebord avant)
+        frac = ctx.held_fraction(cube["color"], f"pince après saisie (essai {attempt})")
+        empty = angle is not None and angle < 3.0  # pince refermée à fond = rien entre les mâchoires
+        ctx.log("saisie", f"angle de pince {angle if angle is None else round(angle, 1)}°, "
+                          f"{frac:.0%} de {cube['color']} entre les mâchoires")
+        if frac > HELD_MIN and not empty:
+            ctx.log("vérification", "saisie réussie : le cube est entre les mâchoires")
+            ctx.think(f"La caméra de la pince voit {frac:.0%} de {cube['color']} entre les mâchoires (il en faut "
+                      f"plus de {HELD_MIN:.0%}) et la pince ne s'est pas refermée à fond : je tiens le cube.")
+            break
+        ctx.log("vérification", "saisie ratée : nouvelle perception de la scène")
+        ctx.think(("La pince s'est refermée complètement : je n'ai rien attrapé." if empty else
+                   f"Je ne vois que {frac:.0%} de {cube['color']} entre les mâchoires : le cube n'est pas pris.")
+                  + " Je replie le bras et je regarde à nouveau la table, car le cube a pu bouger.")
+        rb.gripper(cfg.gripper_open)
+        ctx.park()
+        after = ctx.observe_stable(f"après saisie ratée (essai {attempt})")
+        moved = find_same(after, cube, max_dist=0.10)
+        if moved is None:
+            ctx.think("Je ne retrouve plus le cube à moins de 10 cm de sa position : j'arrête plutôt que de deviner.")
+            return {"ok": False, "cause": "cube perdu de vue après une saisie ratée"}
+        shift = ((moved["xyz"][0] - x) ** 2 + (moved["xyz"][1] - y) ** 2) ** 0.5
+        ctx.think(f"Je retrouve le cube à {shift * 100:.1f} cm de sa position précédente : je recommence la saisie.")
+        cube = moved
+    else:
+        return {"ok": False, "cause": f"saisie impossible après {max_attempts} essais"}
+
+    if goal["action"] == "take":
+        ctx.think("La consigne demandait seulement de prendre le cube : c'est fait, je le garde en main.")
+        return {"ok": True, "cube": cube}
+
+    tx, ty, tz = tray["xyz"]
+    yaw = -tray["angle_deg"] % 90
+    q_drop = jaw_pose(rb, (tx, ty), tz + GRASP_HEIGHT + RELEASE_GAP, side, yaw)
+    q_above = jaw_pose(rb, (tx, ty), tz + side + APPROACH, side, yaw)
+    ctx.think(f"Je transporte le cube au-dessus de {tray['id']}, je le pose à {RELEASE_GAP * 1000:.0f} mm du fond "
+              f"et j'ouvre la pince ; puis je replie le bras pour que la caméra du dessus voie le résultat.")
+    rb.go(q_above, "au-dessus du plateau :")
+    rb.go(q_drop, "dépôt :")
+    rb.gripper(cfg.gripper_open)
+    rb.go(q_above, "dégagement :")
+    ctx.park()
+    final = ctx.observe("scène finale")
+    placed = [c for c in final["cubes"] if c["color"] == cube["color"] and c["size"] == cube["size"]
+              and point_in_tray(c["xyz"], tray)]
+    if placed:
+        ctx.log("vérification", f"réussi : {placed[0]['id']} est dans {tray['id']}")
+        gap = ((placed[0]["xyz"][0] - tx) ** 2 + (placed[0]["xyz"][1] - ty) ** 2) ** 0.5
+        ctx.think(f"Vérification sur l'image du dessus : le cube est dans le plateau, à {gap * 100:.1f} cm de son centre.")
+        return {"ok": True, "cube": cube, "tray": tray}
+    ctx.think("Vérification sur l'image du dessus : je ne vois pas le cube dans le plateau visé.")
+    return {"ok": False, "cause": "le cube n'est pas dans le plateau visé après le dépôt", "cube": cube, "tray": tray}

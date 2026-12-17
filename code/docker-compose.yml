@@ -1,0 +1,24 @@
+# ClawBot sur une VM : cp .env.example .env, renseigner la clé Oreus, puis docker compose up -d --build
+#
+# La sandbox n'est joignable que par Tailscale : la VM doit être sur le tailnet (tailscale up).
+# Le conteneur partage le réseau de la VM (network_mode: host) : il voit donc le tailnet et sa
+# résolution DNS (MagicDNS, noms *.ts.net) sans configuration supplémentaire. Linux uniquement.
+services:
+  clawbot:
+    build: .
+    image: clawbot:latest
+    container_name: clawbot
+    network_mode: host
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      IQ_API_URL: ${IQ_API_URL:-http://paiper-sandox.tail21cccc.ts.net:3013}
+      IQ_HOST: ${IQ_HOST:-0.0.0.0}
+      IQ_PORT: ${IQ_PORT:-8100}
+    volumes:
+      - clawbot-data:/data   # calibration.json + runs/ (journaux, images, rapports)
+
+volumes:
+  clawbot-data:

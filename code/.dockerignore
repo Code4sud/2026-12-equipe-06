@@ -1,0 +1,21 @@
+# secrets : la clé Oreus passe par .env (variables d'environnement), jamais dans l'image
+config.json
+.env
+.env.*
+
+# données d'exécution et artefacts locaux
+runs/
+data/
+**/__pycache__/
+**/.pytest_cache/
+**/node_modules/
+ui/dist/
+
+# hors de l'image ClawBot (autre agent, ancienne interface, tests)
+agent/
+agent_server.py
+sim/
+capture.py
+web/
+tests/
+pytest.ini

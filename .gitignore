@@ -13,3 +13,13 @@ code/ui/package-lock.json
 # Enregistrements de travail (la vidéo de rendu, video.mp4, reste commitée)
 *.mov
 *.raw
+
+# ClawBot : journaux d'exécution et dépendances de l'interface
+code/runs/
+code/web/node_modules/
+
+# secrets locaux (clé API Oreus)
+code/config.json
+
+# docker : variables locales (clé Oreus)
+code/.env

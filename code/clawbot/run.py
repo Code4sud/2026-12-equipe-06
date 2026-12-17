@@ -1,0 +1,216 @@
+"""Chaîne complète d'un scénario + rapport (réussi/échoué, écart avec l'attendu, cause d'échec)."""
+from __future__ import annotations
+
+import json
+import time
+import traceback
+from pathlib import Path
+
+import cv2
+
+from .api import APIError, RobotAPI
+from .calibration import Calibration
+from .challenges import CHALLENGES
+from .challenges.manipulation import Ambiguity, describe_goal, describe_scene, select
+from .config import Config
+from .perception import annotate, decode, detect, held_fraction, point_in_tray
+from .robot import Robot
+from .scenarios import SCENARIOS
+
+
+class Context:
+    def __init__(self, cfg: Config, run_dir: Path, on_event=None):
+        self.cfg = cfg
+        self.on_event = on_event  # diffusion en direct du journal (interface)
+        self.dir = run_dir
+        run_dir.mkdir(parents=True, exist_ok=True)
+        self.api = RobotAPI(cfg.api_url, log_path=run_dir / "api.jsonl")
+        self.robot = Robot(self.api, log=lambda m: self.log("robot", m))
+        self.calib = Calibration.load(cfg.calibration_file)
+        if self.calib is None:
+            raise RuntimeError(f"pas de calibration ({cfg.calibration_file}) : lancer d'abord `python -m clawbot calibrate`")
+        self.events: list[dict] = []
+        self.n_obs = 0
+        self.oreus = None
+        if cfg.oreus_api_key:  # même client HTTP que la sandbox : appels journalisés dans api.jsonl, retries sur 5xx
+            self.oreus = RobotAPI(cfg.oreus_url, log_path=run_dir / "api.jsonl", timeout=60.0, retries=1, net_patience=0)
+            self.oreus.http.headers["Authorization"] = f"Bearer {cfg.oreus_api_key}"
+
+    def understand(self, challenge, consigne: str) -> dict:
+        """Consigne -> objectif : agent Oreus si configuré (réponse validée), sinon analyse par règles."""
+        if self.oreus and hasattr(challenge, "from_llm"):
+            self.think("Je confie la lecture de la consigne à l'agent Oreus, qui la traduit en objectif structuré.")
+            try:
+                r = self.oreus._call("POST", "/chat/completions", {
+                    "model": self.cfg.oreus_agent, "stream": False,
+                    "messages": [{"role": "user", "content": consigne}]})
+                text = r["choices"][0]["message"]["content"].strip()
+                answer = json.loads(text.removeprefix("```json").removeprefix("```").removesuffix("```"))
+                self.log("compréhension", f"agent Oreus : {answer}")
+                return challenge.from_llm(answer)
+            except Ambiguity:
+                raise
+            except Exception as e:  # réseau, quota, JSON invalide, valeur inconnue : on ne bloque pas le robot
+                self.log("compréhension", f"agent Oreus inutilisable ({str(e)[:200]}) : analyse par règles")
+                self.think("L'agent Oreus n'a pas donné de réponse exploitable : je lis la consigne par mots-clés.")
+        return challenge.parse(consigne)
+
+    def log(self, kind: str, msg: str, **extra) -> None:
+        e = {"t": round(time.time(), 2), "kind": kind, "msg": msg, **extra}
+        self.events.append(e)
+        print(f"[{kind}] {msg}", flush=True)
+        with open(self.dir / "journal.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        if self.on_event:
+            self.on_event(e)
+
+    def think(self, msg: str) -> None:
+        """Raisonnement de l'agent, en clair, au moment où il décide."""
+        self.log("raisonnement", msg)
+
+    def park(self) -> None:
+        self.robot.joints(**self.cfg.park_joints)
+
+    def prepare(self) -> None:
+        """Charger un scénario n'efface pas toujours les objets du précédent (accumulation, cubes manquants) :
+        on vide la scène avant chaque chargement."""
+        self.log("scénario", "remise à zéro de la sandbox")
+        r, dt = self.api.reset_and_wait()
+        self.log("scénario", f"sandbox prête après {dt:.0f} s (réponse du reset : {r})")
+
+    def observe_stable(self, label: str, tries: int = 10) -> dict:
+        """Les objets d'un scénario apparaissent en hauteur et tombent : on attend deux perceptions identiques."""
+        def key(sc):
+            return sorted((o["kind"], o["color"], o.get("size", ""), round(o["xyz"][0], 2), round(o["xyz"][1], 2),
+                           round(o["xyz"][2], 2)) for o in sc["cubes"] + sc["trays"])
+        prev = self.observe(f"{label} (attente de stabilité)")
+        for _ in range(tries):
+            time.sleep(1.0)
+            cur = self.observe(label)
+            if key(cur) == key(prev):
+                return cur
+            prev = cur
+        self.log("perception", "scène encore instable : on continue avec la dernière perception")
+        return prev
+
+    def held_fraction(self, color: str, label: str) -> float:
+        img = decode(self.api.gripper_rgb())
+        self.n_obs += 1
+        name = f"obs{self.n_obs:02d}-pince.png"
+        cv2.imwrite(str(self.dir / name), img)
+        frac = held_fraction(img, color)
+        self.log("perception", f"{label} : caméra de pince", image=name)
+        return frac
+
+    def observe(self, label: str) -> dict:
+        rgb = decode(self.api.top_rgb())
+        depth = decode(self.api.top_depth(), depth=True)
+        scene = detect(rgb, depth, self.calib, self.cfg.cube_small * 1000, self.cfg.cube_large * 1000)
+        self.n_obs += 1
+        name = f"obs{self.n_obs:02d}"
+        cv2.imwrite(str(self.dir / f"{name}.png"), annotate(rgb, scene))
+        (self.dir / f"{name}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1), encoding="utf-8")
+        summary = ", ".join(f"{c['size']} {c['color']}" for c in scene["cubes"]) or "aucun cube"
+        self.log("perception", f"{label} : {len(scene['cubes'])} cubes ({summary}), "
+                               f"{len(scene['trays'])} plateaux ({', '.join(t['color'] for t in scene['trays'])})",
+                 image=f"{name}.png")
+        return scene
+
+
+def evaluate(attendu: dict, initial: dict, final: dict) -> dict:
+    """Compare la scène finale au point évalué du scénario, indépendamment de ce que l'agent a compris."""
+    try:
+        tray = select(initial["trays"], attendu["tray"], "plateau")
+    except Ambiguity as e:
+        return {"ok": False, "ecart": f"plateau attendu introuvable : {e}"}
+    spec = attendu["cube"]
+    match = lambda c: all(c.get(k) == v for k, v in spec.items())
+    before = [c for c in initial["cubes"] if match(c) and point_in_tray(c["xyz"], tray)]
+    inside = [c for c in final["cubes"] if match(c) and point_in_tray(c["xyz"], tray)]
+    ok = len(inside) > len(before)
+    out = {"ok": ok, "plateau_attendu": tray["id"], "cube_attendu": spec}
+    if inside:
+        c = inside[0]
+        out["ecart_centre_plateau_m"] = round(((c["xyz"][0] - tray["xyz"][0]) ** 2 + (c["xyz"][1] - tray["xyz"][1]) ** 2) ** 0.5, 4)
+    # autres cubes déplacés sans raison (> 2 cm)
+    moved = []
+    for c0 in initial["cubes"]:
+        if match(c0):
+            continue
+        near = [c for c in final["cubes"] if c["color"] == c0["color"] and c["size"] == c0["size"]
+                and ((c["xyz"][0] - c0["xyz"][0]) ** 2 + (c["xyz"][1] - c0["xyz"][1]) ** 2) ** 0.5 < 0.02]
+        if not near:
+            moved.append(c0["id"])
+    out["autres_cubes_deplaces"] = moved
+    out["ok"] = ok and not moved
+    return out
+
+
+def run_scenario(cfg: Config, sid: str, seed: int | None = None, consigne: str | None = None) -> dict:
+    return run_mission(cfg, consigne or SCENARIOS[sid]["consigne"], sid, seed)
+
+
+def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed: int | None = None,
+                on_event=None) -> dict:
+    """Une mission : charge le scénario sid s'il est donné, sinon agit sur la scène présente.
+
+    Sans consigne, se contente de charger et d'observer la scène (bouton « Charger » de l'interface).
+    """
+    sc = SCENARIOS.get(sid)
+    challenge = CHALLENGES[sc["challenge"] if sc else "manipulation"]
+    run_dir = Path(cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-{sid or 'scene'}-seed{seed}"
+    ctx = Context(cfg, run_dir, on_event)
+    report = {"scenario": sid, "seed": seed, "consigne": consigne, "dossier": str(run_dir)}
+    t0 = time.time()
+    try:
+        if sid:
+            ctx.prepare()
+            ctx.log("scénario", f"chargement {sid} (seed {seed})")
+            ctx.api.load_scenario(sid, seed)
+        ctx.think("Je replie le bras sur le côté pour qu'il ne masque pas la table à la caméra du dessus.")
+        ctx.park()
+        initial = ctx.observe_stable("scène de référence")
+        ctx.think(f"Sur la table je vois {describe_scene(initial)}.")
+        if consigne is None:
+            report.update(ok=True, scene=describe_scene(initial))
+        else:
+            goal = ctx.understand(challenge, consigne)
+            ctx.log("compréhension", f"objectif : {goal}")
+            ctx.think(f"J'ai compris l'objectif : {describe_goal(goal)}.")
+            result = challenge.solve(ctx, goal, initial)
+            report["agent"] = {k: v for k, v in result.items() if k in ("ok", "cause")}
+            if sc and consigne == sc["consigne"]:
+                ctx.park()
+                final = ctx.observe("contrôle final")
+                report["verification"] = evaluate(sc["attendu"], initial, final)
+                report["ok"] = report["verification"]["ok"]
+            else:  # consigne libre : seul le contrôle de l'agent fait foi
+                report["ok"] = result["ok"]
+            if not report["ok"]:
+                report["cause"] = result.get("cause") or "la scène finale ne correspond pas au point évalué"
+    except Ambiguity as e:
+        report.update(ok=False, question=str(e), cause=f"consigne ambiguë ou impossible : {e}")
+        ctx.log("question", str(e))
+    except Exception as e:
+        report.update(ok=False, cause=f"{type(e).__name__}: {str(e)[:200]}")
+        ctx.log("erreur", traceback.format_exc())
+    report["duree_s"] = round(time.time() - t0, 1)
+    report["etat_robot_lisible"] = ctx.robot.state_ok
+    (run_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    (run_dir / "report.md").write_text(to_markdown(report), encoding="utf-8")
+    ctx.log("bilan", f"{sid or 'mission'} : {'RÉUSSI' if report['ok'] else 'ÉCHOUÉ'}"
+            + (f" ({report.get('cause')})" if not report["ok"] else ""))
+    return report
+
+
+def to_markdown(r: dict) -> str:
+    v = r.get("verification", {})
+    lines = [f"# {r['scenario'] or 'Mission'} (seed {r['seed']}) : {'RÉUSSI' if r['ok'] else 'ÉCHOUÉ'}", "",
+             f"- Consigne : {r['consigne']}", f"- Durée : {r['duree_s']} s"]
+    if v:
+        lines += [f"- Plateau attendu : {v.get('plateau_attendu')}, cube attendu : {v.get('cube_attendu')}",
+                  f"- Écart centre cube / centre plateau : {v.get('ecart_centre_plateau_m', 'n/a')} m",
+                  f"- Autres cubes déplacés : {v.get('autres_cubes_deplaces') or 'aucun'}"]
+    if not r["ok"]:
+        lines.append(f"- Cause : {r.get('cause')}")
+    return "\n".join(lines) + "\n"

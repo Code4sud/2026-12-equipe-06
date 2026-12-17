@@ -1,0 +1,46 @@
+"""Configuration : variables d'environnement IQ_API_URL / IQ_OREUS_KEY / IQ_RUNS_DIR / IQ_CALIBRATION_FILE, ou fichier JSON (IQ_CONFIG, défaut code/config.json).
+
+Ne contient que des réglages du matériel et de l'agent, jamais de position d'objet d'un scénario.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class Config:
+    api_url: str = "http://paiper-sandox.tail21cccc.ts.net:3013"
+    runs_dir: str = str(ROOT / "runs")
+    calibration_file: str = str(ROOT / "calibration.json")
+    # tailles de cube données par l'organisation (m)
+    cube_small: float = 0.025
+    cube_large: float = 0.035
+    # pose repliée du bras (articulations en degrés), tournée le long du bord avant : dégage la vue du dessus
+    park_joints: dict = field(default_factory=lambda: dict(
+        shoulder_pan=100.0, shoulder_lift=-86.0, elbow_flex=38.7, wrist_flex=62.6, wrist_roll=0.0))
+    z_table: float = -0.02       # surface de la table dans le repère de base (PDF, annexe C)
+    gripper_open: float = 60.0   # degrés
+    gripper_closed: float = 0.0
+    # agent Oreus de compréhension des consignes (API compatible OpenAI) ; sans clé : analyse par règles
+    oreus_url: str = "https://app.oreus.ai/api/v1/external/inference"
+    oreus_agent: str = "hackathon-team-6.iqclawbot-compr-hension-des-consignes.1"
+    oreus_api_key: str = ""
+
+
+def load_config() -> Config:
+    cfg = Config()
+    path = os.environ.get("IQ_CONFIG") or (ROOT / "config.json")
+    if Path(path).exists():
+        for k, v in json.loads(Path(path).read_text(encoding="utf-8")).items():
+            if hasattr(cfg, k):
+                setattr(cfg, k, v)
+    cfg.api_url = os.environ.get("IQ_API_URL", cfg.api_url)
+    cfg.oreus_api_key = os.environ.get("IQ_OREUS_KEY", cfg.oreus_api_key)
+    cfg.runs_dir = os.environ.get("IQ_RUNS_DIR", cfg.runs_dir)  # conteneur : volume de données
+    cfg.calibration_file = os.environ.get("IQ_CALIBRATION_FILE", cfg.calibration_file)
+    return cfg

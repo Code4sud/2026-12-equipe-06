@@ -1,0 +1,162 @@
+# ClawBot — défi 1 « Manipulation »
+
+Agent qui pilote le bras SO-101 de la sandbox IQ.Robotics par son API HTTP (uniquement les endpoints de la spec
+OpenAPI) et résout les scénarios S1 et S2 en suivant le plan du PDF : **comprendre → percevoir → planifier → agir → vérifier**.
+
+## Installation
+
+```powershell
+cd code
+pip install -r requirements.txt
+cd ui; npm install; npm run build; cd ..   # interface ClawBot (branche feat/clawbot-ui-overhaul)
+```
+
+L'API n'est joignable que via Tailscale.
+
+## Configuration
+
+L'URL de l'API se règle par variable d'environnement (prioritaire) ou par fichier JSON :
+
+```powershell
+$env:IQ_API_URL = "http://paiper-sandox.tail21cccc.ts.net:3013"
+```
+
+ou `code/config.json` (chemin modifiable par `IQ_CONFIG`), avec n'importe quel champ de `clawbot/config.py` :
+
+```json
+{ "api_url": "http://paiper-sandox.tail21cccc.ts.net:3013", "oreus_api_key": "sk-..." }
+```
+
+`code/config.json` est ignoré par git : c'est là que va la clé de l'agent Oreus (ou dans `$env:IQ_OREUS_KEY`).
+Sans clé, la compréhension des consignes se fait par règles (mots-clés).
+
+## Lancement (depuis `code/`)
+
+```powershell
+python -m clawbot calibrate                 # une fois : calibration auto caméra -> robot (~5 min)
+python -m clawbot run S1                    # un scénario (seed aléatoire)
+python -m clawbot run S2 --seed 3           # seed fixée
+python -m clawbot run S1 --consigne "Dépose le cube rouge sur le plateau bleu."
+python -m clawbot run-all --seeds 1 2 3     # tous les scénarios Manipulation, bilan dans runs/bilan.md
+python -m clawbot serve                     # interface ClawBot sur http://127.0.0.1:8100
+python -m pytest tests/test_clawbot.py -q   # tests hors ligne
+```
+
+## Interface ClawBot
+
+`python -m clawbot serve` sert l'interface construite dans `code/ui/dist` et la relie à l'agent :
+
+- l'adresse de la sandbox est préremplie depuis la configuration ;
+- **Charger** remet la sandbox à zéro et charge le scénario choisi (S1, S2), puis décrit la scène vue ;
+- une consigne tapée dans le chat est exécutée sur la scène présente (sans rechargement) ; les consignes
+  officielles sont proposées en suggestions ;
+- **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
+  pourquoi ce cube et ce plateau, comment il saisit, ce que montre la caméra de pince, le contrôle final)
+  s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
+- si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ;
+- caméras du dessus, de la pince et de profondeur en direct ; état du bras dans le panneau de statistiques.
+
+Contrat (`clawbot/server.py`) : `POST /run` et `POST /scenario` renvoient un flux NDJSON, une ligne
+`{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` ; `GET /robot-state` et
+`GET /depth-preview` relaient la sandbox (pas d'en-têtes CORS). Une seule mission à la fois (409 sinon).
+Le raisonnement est aussi écrit dans `journal.jsonl` (catégorie `raisonnement`) et dans la console en ligne de commande.
+
+En développement : `cd ui; npm run dev` (Vite relaie vers le serveur sur le port 8100).
+
+## Déploiement Docker (VM Linux)
+
+L'image (`code/Dockerfile`) construit l'interface avec Node puis embarque l'agent Python ; `code/docker-compose.yml`
+la lance. Prérequis sur la VM : Docker avec le plugin compose, et **Tailscale connecté** (la sandbox n'est
+joignable que par le tailnet).
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up   # une fois
+git clone <dépôt> && cd <dépôt>/code
+cp .env.example .env        # renseigner IQ_OREUS_KEY (clé de l'agent Oreus)
+docker compose up -d --build
+```
+
+L'interface est alors sur `http://<VM>:8100`. Le conteneur partage le réseau de la VM (`network_mode: host`) :
+il atteint le tailnet et résout les noms `*.ts.net` comme la VM. Pour ne l'exposer qu'au tailnet, mettre
+`IQ_HOST` à l'IP Tailscale de la VM (`tailscale ip -4`) dans `.env` : l'interface pilote le bras et consomme
+la clé Oreus, elle ne doit pas être ouverte à Internet.
+
+Données (volume `clawbot-data`, monté sur `/data`) : `calibration.json` (copié depuis l'image au premier
+démarrage) et `runs/` (journaux, images, rapports). Commandes utiles, depuis `code/` :
+
+```bash
+docker compose logs -f                                  # journal du serveur
+docker compose run --rm clawbot run S1 --seed 3       # un scénario en ligne de commande
+docker compose run --rm clawbot run-all --seeds 1 2 3
+docker compose run --rm clawbot calibrate             # recalibration, gardée dans le volume
+docker compose cp clawbot:/data/runs ./runs           # récupérer les rapports
+git pull && docker compose up -d --build                # mise à jour
+```
+
+Une seule mission à la fois : ne pas lancer de `run` en ligne de commande pendant qu'une mission tourne depuis
+l'interface (les deux piloteraient le même bras).
+
+Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
+- `api.jsonl` : chaque appel à l'API (requête, réponse, durée, tentative) ;
+- `journal.jsonl` : ce que l'agent a vu, décidé, fait, vérifié ;
+- `obsNN.png/json` : chaque perception, annotée ;
+- `report.json` / `report.md` : réussi ou échoué, écart avec le point évalué, cause d'échec.
+
+## Comment ça marche
+
+| Étape | Module | Endpoints |
+|---|---|---|
+| Comprendre | agent Oreus + `challenges/manipulation.py:from_llm` (validation), sinon `parse` (règles) | `app.oreus.ai/.../chat/completions` |
+| Percevoir | `perception.py` + `calibration.py` | `/image/top/rgb`, `/image/top/depth` |
+| Planifier | `challenges/manipulation.py:solve` | — |
+| Agir | `robot.py`, `kinematics.py` | `/move/pose/manipulator`, `/move/joints/manipulator`, `/move/gripper`, `/kinematics/forward`, `/state/robot`, `/move/stop` |
+| Vérifier | `challenges/manipulation.py`, `run.py:evaluate` | `/image/gripper/rgb`, `/image/top/*` |
+| Préparer | `run.py:Context.prepare` | `/sandbox/reset`, `/sandbox/scenario/{id}` |
+
+- **Détection** : cubes = couleur saturée, plateaux = même teinte pâle. Taille d'un cube = sa hauteur sur la carte de
+  profondeur (25 mm petit, 35 mm grand). Gauche/droite = l'image de la caméra du dessus.
+- **Calibration** : aucun paramètre caméra n'est documenté. Après un reset (scène vide), le bras va à une grille de
+  positions (`/move/pose`, qui refuse tout au-delà de ~0,3 m) ; sa pointe réelle est donnée par `/kinematics/forward`,
+  sa position image par la carte de profondeur. Modèle sténopé physique : centre optique au milieu de l'image, focale
+  unique (trouvée : 914 px, soit 70° de champ) et pose de la caméra par Kabsch. Un ajustement libre à 12 coefficients
+  collait aux points mesurés mais se trompait de 15 mm au bord de la table (cubes lointains manqués). Les points
+  mesurés sont gardés dans `runs/<date>-calibration/points.json`.
+- **Mouvement** : `/move/pose` ne place pas la pointe au point demandé (écart de plusieurs cm, orientation libre et
+  imprévisible). `kinematics.py` résout donc une cinématique inverse numérique sur `/kinematics/forward` (pointe au
+  point voulu, pince verticale, mâchoires à plat et alignées sur les faces du cube) puis commande `/move/joints`.
+  La pointe de `/kinematics/forward` est le bout de la mâchoire fixe : la prise la décale d'un demi-côté de cube.
+- **Compréhension** : la consigne est envoyée à l'agent Oreus « ClawBot - Compréhension des consignes »
+  (Mistral-Small-4, instructions dans [oreus_agent.md](oreus_agent.md)), qui rend un objectif JSON
+  (`{action, cube: {color, size, side}, tray: {...}}`) ou une question si la consigne est ambiguë. Synonymes et
+  tournures libres passent (« le gros cube doré dans le bac le plus à droite »). La réponse est validée : seules les
+  valeurs que la perception sait reconnaître sont acceptées. L'agent ne choisit ni objet ni mouvement : la sélection
+  reste déterministe (`select`). Oreus injoignable ou réponse invalide : analyse par règles, signalée dans le journal.
+- **Préparation** : avant chaque scénario, `/sandbox/reset` vide la scène (sinon les objets des chargements précédents
+  restent), puis le scénario est chargé ; on attend que les objets aient fini de tomber (deux perceptions identiques).
+- **Vérification** : après la saisie, la caméra de pince doit montrer la couleur du cube entre les mâchoires (le bras
+  n'est pas replié cube en main) ; en cas d'échec, nouvelle perception et nouvel essai (3 au plus). Après le dépôt, le
+  cube doit être dans le plateau.
+  Le rapport compare la scène finale au « point évalué » du scénario (`scenarios.py`), indépendamment de l'agent.
+- **Ajouter un défi** : un module dans `challenges/` avec `parse(consigne)` et `solve(ctx, goal, scene)`, enregistré dans
+  `challenges/__init__.py`, et ses scénarios dans `scenarios.py`.
+
+## Anomalies de la sandbox (à remonter aux organisateurs)
+
+1. `POST /move/gripper` répond toujours 500 alors que la pince bouge : l'agent ne réessaie pas et lit l'angle dans `/state/robot`.
+2. `GET /state/robot` répond 500 pour certaines poses du bras (dont la pose d'accueil après reset) : mode dégradé
+   (attente fixe au lieu de la surveillance des articulations) jusqu'au mouvement suivant.
+3. `POST /move/pose/manipulator` ne met pas la pointe au point demandé (plusieurs cm d'écart, orientation imprévisible),
+   refuse comme « hors de l'espace de travail » des points au-delà de ~0,3 m que `/move/joints` atteint, et la pose de
+   `/state/robot` n'est pas dans le même repère que `/kinematics/forward`.
+4. `POST /sandbox/reset` répond `{"sucess": false}` (faute de frappe `sucess` dans la spec) mais redémarre la simulation.
+5. `POST /sandbox/scenario/{id}` n'efface pas toujours la scène précédente : objets accumulés, ou cubes manquants.
+6. Quand la pince serre un cube, `gripper_executing` reste vrai plusieurs secondes : l'agent juge l'arrêt sur la
+   stabilité des articulations.
+7. Si une mâchoire touche la table, MoveIt refuse ensuite tout mouvement (`START_STATE_IN_COLLISION`), même pince
+   ouverte de 18° : seule une ouverture franche libère le bras. D'où une hauteur de saisie de 2 cm.
+8. `POST /move/joints/manipulator` a répondu 500 trois fois de suite sur une cible valide, acceptée plus tard : en cas
+   de 500, l'agent attend que bras et pince soient libres puis renvoie le mouvement une fois.
+9. Une même seed ne redonne pas toujours la même disposition (S1 seed 1 : deux dispositions différentes observées).
+10. `POST /move/joints/manipulator` répond parfois `execution_failed CONTROL_FAILED` alors que le bras est arrivé
+    (écart < 1°, vu sur la position repliée) : l'agent accepte le mouvement si la position finale est à moins de 2° de
+    la cible.

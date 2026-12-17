@@ -26,6 +26,11 @@ export const EUR_PAR_M_TOKENS_SORTIE = USD_PAR_M_TOKENS_SORTIE / USD_PAR_EUR;
  */
 export const EUR_PAR_KWH = 0.18;
 
+/**
+ * Energy per output token, EcoLogits method (ecologits.ai, LLM inference): 1.17e-6·e^(-0.0112·64)·6.5 + 4.05e-5
+ * ≈ 4.42e-5 Wh per GPU for 6.5 B active parameters, × 4 H100 GPUs to hold the 119 B weights.
+ * shortcut: GPU only (no server, cooling or PUE), a low estimate; replace with Oreus figures if they publish any.
+ */
 export const WH_PAR_TOKEN_SORTIE = 4 * 4.42e-5;
 
 export interface ComputeSummary {

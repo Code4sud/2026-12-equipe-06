@@ -31,6 +31,11 @@ class Robot:
         self.state_ok = True
         self.kin = Kinematics(api)
 
+    def _sleep(self, seconds: float) -> None:
+        """Attente interrompue dès que l'opérateur arrête la mission (jeton d'annulation de l'API)."""
+        pause = getattr(self.api, "sleep", None)
+        (pause or time.sleep)(seconds)
+
     def state(self) -> dict | None:
         try:
             st = self.api.state()
@@ -60,7 +65,7 @@ class Robot:
         while time.time() - t0 < self.settle_timeout:
             st = self.state()
             if st is None:
-                time.sleep(2.0)  # shortcut: sans état, attente fixe ; à retirer quand /state/robot est fiable
+                self._sleep(2.0)  # shortcut: sans état, attente fixe ; à retirer quand /state/robot est fiable
                 return None
             j = st["joints"]["data"]
             # on juge sur l'immobilité seule : une pince bloquée sur un cube garde executing=True indéfiniment
@@ -70,7 +75,7 @@ class Robot:
                 if stable >= 3:
                     return st
             prev = j
-            time.sleep(0.3)
+            self._sleep(0.3)
         self.log("timeout d'attente : arrêt du robot")
         self.api.stop()
         raise MotionError("le robot ne s'est pas stabilisé")
@@ -139,12 +144,12 @@ class Robot:
         while time.time() - t0 < timeout:
             st = self.state()
             if st is None:
-                time.sleep(10.0)
+                self._sleep(10.0)
                 return
             m = st["move"]["data"]
             if not (m["executing"] or m["planning"] or m.get("gripper_executing")):
                 return
-            time.sleep(0.5)
+            self._sleep(0.5)
 
     def gripper(self, angle: float) -> float | None:
         """Rend l'angle réel atteint si l'état est lisible (une pince bloquée sur un cube s'arrête avant la cible)."""

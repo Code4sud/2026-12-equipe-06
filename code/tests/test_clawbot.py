@@ -121,6 +121,7 @@ def test_api_waits_out_network_outage(monkeypatch, tmp_path):
     from clawbot import api as api_mod
     monkeypatch.setattr(api_mod.time, "sleep", lambda s: None)
     client = api_mod.RobotAPI("http://x", net_patience=1e9)
+    monkeypatch.setattr(client, "sleep", lambda s: None)  # attentes interruptibles (jeton d'annulation)
     calls = {"n": 0}
 
     class Ok:
@@ -159,6 +160,10 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
         return "".join([c if isinstance(c, str) else c.decode() async for c in resp.body_iterator])
     resp = route["/run"](RunRequest(instruction="Dépose le cube bleu sur le plateau bleu."))
     lines = [_json.loads(l) for l in asyncio.run(body(resp)).splitlines()]
+    # chaque mission annonce d'abord son identifiant et son état (arrêt : POST /runs/{run_id}/cancel)
+    assert [(l["type"], l["status"]) for l in lines if l["type"] == "status"] == [("status", "pending"), ("status", "running")]
+    assert lines[-1]["status"] == "completed" and lines[-1]["run_id"] == lines[0]["run_id"]
+    lines = [l for l in lines if l["type"] != "status"]
     assert [l["type"] for l in lines] == ["log", "log", "result"]
     assert lines[0]["entry"] == {"ts": 1.0, "event": "reasoning", "detail": "Je replie le bras."}
     assert lines[1]["entry"]["detail"] == "APIError: coupure"  # seule la dernière ligne de la trace
@@ -396,7 +401,7 @@ def test_missions_queue_while_camera_and_rules_answer_at_once(monkeypatch, tmp_p
     assert cam[-1]["ui"]["feeds"]["show"] is False and "noté" in rule[-1]["verification"]  # immédiats, bras occupé
     assert order == [("début", "Range la zone de travail")]  # la seconde mission attend
     gate.set()
-    lines2 = asyncio.run(body(second))
+    lines2 = [l for l in asyncio.run(body(second)) if l["type"] != "status"]
     asyncio.run(body(first))
     assert lines2[0]["entry"]["event"] == "queue" and "1 mission" in lines2[0]["entry"]["detail"]
     assert [o[0] for o in order] == ["début", "fin", "début", "fin"]  # l'une après l'autre, dans l'ordre

@@ -1,5 +1,6 @@
 /** Types shared between the agent server, the sandbox and the UI. */
 import type { ExecStatus } from "./execution.ts";
+import type { SceneSnapshot } from "./scene.ts";
 
 export interface LogEntry {
   ts: number;
@@ -12,6 +13,8 @@ export interface LogEntry {
   tokens_out?: number;
   /** event "steps": the whole action plan, ticked as the mission goes (the latest entry is the current state) */
   steps?: PlanStep[];
+  /** event "perception": the perceived objects and trays with their sorting status (clawbot/sorting.py) */
+  scene?: SceneSnapshot;
 }
 
 /**

@@ -147,6 +147,8 @@ def to_entry(e: dict) -> dict:
         entry.update({k: e.get(k, 0) for k in ("tokens", "tokens_in", "tokens_out")})
     if "steps" in e:  # plan d'action complet, coché au fil de la mission (Context.step)
         entry["steps"] = e["steps"]
+    if "scene" in e:  # perception: objects, trays and sorting status for the statistics panel (sorting.py)
+        entry["scene"] = e["scene"]
     return entry
 
 

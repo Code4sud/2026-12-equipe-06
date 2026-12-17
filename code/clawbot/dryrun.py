@@ -125,7 +125,7 @@ class SimContext(Context):
         self.n_obs += 1
         (self.dir / f"obs{self.n_obs:02d}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1),
                                                              encoding="utf-8")
-        self.log("perception", f"{label} : {describe_scene(scene)}")
+        self.log("perception", f"{label} : {describe_scene(scene)}", scene=self.scene_snapshot(scene))
         return scene
 
     def observe_stable(self, label: str, tries: int = 10) -> dict:

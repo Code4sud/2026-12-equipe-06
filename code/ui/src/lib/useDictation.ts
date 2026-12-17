@@ -15,6 +15,13 @@ interface Options {
   timeoutMs?: number;
 }
 
+/**
+ * Dictation is hidden from the interface for now: the microphone button is not rendered and the settings window
+ * does not mention it. Everything else stays in place (this hook, audio.ts, POST /transcribe, the ASR settings), so
+ * setting this to true brings the feature back as it was, still only when the server has an ASR key.
+ */
+export const DICTATION_UI_ENABLED = false;
+
 export function dictationSupported(): boolean {
   return (
     typeof navigator !== "undefined" &&

@@ -1,11 +1,8 @@
 """Serveur de l'interface ClawBot (code/ui) : missions de l'agent ClawBot, relais vers la sandbox.
 
   GET  /health          -> {"status", "robot_url" par défaut, "scenarios"}
-  GET  /settings        -> réglages de l'agent IA modifiables depuis l'interface (fenêtre Paramètres) :
-                        {"oreus_url", "oreus_agent", "robot_url", "oreus_key", "transcription", "dry_run"}
-  PUT  /settings        {"oreus_url"?, "oreus_agent"?} -> mêmes champs + "persisted" ; validés, appliqués aux
-                        missions suivantes et écrits dans le fichier de configuration (IQ_CONFIG / config.json).
-                        La clé API n'est jamais renvoyée ni modifiable ici : seulement « configurée ou non ».
+                        + "understanding" : "oreus" (agent Oreus configuré) ou "rules" (mots-clés). Aucune clé,
+                        aucun endpoint ni identifiant d'agent n'est envoyé au navigateur : ils se règlent dans .env.
   POST /run             {"instruction", "robot_url"?, "scenario"?, "seed"?, "selection_mode"?, "display"?}  -> NDJSON
                         display : {"cameras": bool, "stats": bool}, ce que montre le tableau de bord à l'envoi
                         selection_mode : "manual" (défaut, l'agent demande lequel) ou "bypass" (il choisit seul)
@@ -29,7 +26,6 @@ import dataclasses
 import io
 import json
 import queue
-import re
 import threading
 import time
 from pathlib import Path
@@ -49,7 +45,7 @@ from pydantic import BaseModel
 from . import commands, transcription
 from .challenges import autonomie
 from .challenges.manipulation import Ambiguity
-from .config import Config, config_path, save_config
+from .config import Config
 from .scenarios import LOADABLE, SCENARIOS
 from .session import Session
 
@@ -92,39 +88,6 @@ class RunRequest(BaseModel):
     selection_mode: Literal["manual", "bypass"] = "manual"
     # what the dashboard shows when the instruction is sent, so a display command answers for the real layout
     display: Display | None = None
-
-
-class SettingsUpdate(BaseModel):
-    """Réglages de l'agent IA envoyés par la fenêtre Paramètres ; un champ absent reste inchangé."""
-    oreus_url: str | None = None
-    oreus_agent: str | None = None
-
-
-AGENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
-
-
-def check_settings(req: SettingsUpdate) -> dict:
-    """Valide et normalise les réglages reçus ; ValueError avec un message lisible par l'opérateur sinon."""
-    out = {}
-    if req.oreus_url is not None:
-        url = req.oreus_url.strip().rstrip("/")
-        parts = urlparse(url)
-        if not url:
-            raise ValueError("L'endpoint de l'agent est obligatoire.")
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("L'endpoint doit être une adresse http:// ou https:// complète, "
-                             "par exemple https://app.oreus.ai/api/v1/external/inference.")
-        if any(c.isspace() for c in url) or parts.query or parts.fragment:
-            raise ValueError("L'endpoint ne doit contenir ni espace, ni paramètre (?…), ni ancre (#…).")
-        out["oreus_url"] = url
-    if req.oreus_agent is not None:
-        agent = req.oreus_agent.strip()
-        if not agent:
-            raise ValueError("L'identifiant de l'agent est obligatoire.")
-        if len(agent) > 200 or not AGENT_ID.fullmatch(agent):
-            raise ValueError("Identifiant d'agent invalide : lettres, chiffres et . _ - : / uniquement, sans espace.")
-        out["oreus_agent"] = agent
-    return out
 
 
 def to_entry(e: dict) -> dict:
@@ -212,14 +175,9 @@ class Relay:
         return Response(body, status_code=status, media_type=ctype, headers={"Cache-Control": "no-store"})
 
 
-def create_app(cfg: Config, dry_run: bool = False, config_file: Path | None = None) -> FastAPI:
-    """dry_run : missions jouées sur une scène simulée (dryrun.py), sans jamais appeler la sandbox.
-
-    config_file : où la fenêtre Paramètres enregistre ses réglages (défaut : IQ_CONFIG ou code/config.json).
-    """
+def create_app(cfg: Config, dry_run: bool = False) -> FastAPI:
+    """dry_run : missions jouées sur une scène simulée (dryrun.py), sans jamais appeler la sandbox."""
     app = FastAPI(title="ClawBot")
-    settings_file = Path(config_file or config_path())
-    settings_lock = threading.Lock()
     sim = {}
     if dry_run:
         import random
@@ -296,37 +254,8 @@ def create_app(cfg: Config, dry_run: bool = False, config_file: Path | None = No
     def health():
         return {"status": "ok", "robot_url": cfg.api_url, "busy": bool(running["n"]), "queue": missions.qsize(),
                 "transcription": bool(cfg.oreus_asr_api_key),
+                "understanding": "oreus" if cfg.oreus_api_key else "rules",
                 "scenarios": [{"id": k, "consigne": v["consigne"]} for k, v in sorted(SCENARIOS.items())]}
-
-    def settings_view() -> dict:
-        return {"oreus_url": cfg.oreus_url, "oreus_agent": cfg.oreus_agent, "robot_url": cfg.api_url,
-                "oreus_key": bool(cfg.oreus_api_key), "transcription": bool(cfg.oreus_asr_api_key),
-                "dry_run": dry_run}
-
-    @app.get("/settings")
-    def get_settings():
-        return settings_view()
-
-    @app.put("/settings")
-    def put_settings(req: SettingsUpdate):
-        """Un seul jeu de réglages, celui du serveur : chaque mission en prend une copie au départ (stream), une
-        mission en cours garde donc les siens ; la suivante et la dictée utilisent les nouveaux."""
-        try:
-            updates = check_settings(req)
-        except ValueError as e:
-            raise HTTPException(422, str(e)) from None
-        with settings_lock:
-            for k, v in updates.items():
-                setattr(cfg, k, v)
-            persisted, warning = True, None
-            if updates:
-                try:
-                    save_config(updates, settings_file)
-                except OSError as e:
-                    persisted = False
-                    warning = (f"Réglages appliqués, mais impossibles à écrire dans {settings_file.name} "
-                               f"({e.strerror or e}) : ils seront perdus au redémarrage du serveur.")
-        return {**settings_view(), "persisted": persisted, "warning": warning}
 
     @app.post("/run")
     def run(req: RunRequest):

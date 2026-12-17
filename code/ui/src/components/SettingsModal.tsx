@@ -1,15 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { LAYOUT_PRESETS, type LayoutPreset } from "../lib/layout";
 import { SELECTION_MODES, type SelectionMode } from "../lib/selection";
-import {
-  checkAgentId,
-  checkEndpoint,
-  checkSandboxUrl,
-  ENDPOINT_EXAMPLE,
-  loadAgentSettings,
-  SANDBOX_EXAMPLE,
-  saveAgentSettings,
-  type AgentSettings,
-} from "../lib/settings";
+import { checkSandboxUrl, SANDBOX_EXAMPLE } from "../lib/settings";
 import "../styles/doc.css";
 import "../styles/settings.css";
 
@@ -18,29 +10,29 @@ interface SettingsModalProps {
   onClose: () => void;
   /** sandbox address used by the dashboard (single source of truth: the UI, remembered by the browser) */
   robotUrl: string;
-  /** sandbox address configured on the agent server, offered as a reset */
-  serverRobotUrl: string;
   onRobotUrlChange: (url: string) => void;
-  connected: boolean;
+  layoutPreset: LayoutPreset;
+  onLayoutPresetChange: (preset: LayoutPreset) => void;
   selectionMode: SelectionMode;
   onSelectionModeChange: (mode: SelectionMode) => void;
+  /** how the agent server reads instructions (GET /health): no provider detail ever reaches the browser */
+  understanding: "oreus" | "rules" | null;
 }
 
-type Feedback = { kind: "ok" | "warn" | "bad"; text: string } | null;
-
-/** AI agent settings, in the same glass window as the documentation: sandbox, object selection, Oreus agent. */
+/** ClawBot settings: sandbox, layout, object selection, AI agent. Same dialog as the documentation, plainer surface. */
 export function SettingsModal({
   open,
   onClose,
   robotUrl,
-  serverRobotUrl,
   onRobotUrlChange,
-  connected,
+  layoutPreset,
+  onLayoutPresetChange,
   selectionMode,
   onSelectionModeChange,
+  understanding,
 }: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  // a new round at each opening: the sections start again from the values really in force
+  // a new round at each opening: the sandbox field starts again from the address really in force
   const [round, setRound] = useState(0);
 
   useEffect(() => {
@@ -63,20 +55,16 @@ export function SettingsModal({
         if (e.target === e.currentTarget) e.currentTarget.close();
       }}
     >
-      <span className="doc__glow doc__glow--a" aria-hidden="true" />
-      <span className="doc__glow doc__glow--b" aria-hidden="true" />
-
       <div className="doc__panel settings__panel">
-        <header className="doc__head">
-          <span className="settings__icon" aria-hidden="true">
-            <GearIcon size={16} />
-          </span>
-          <h2 className="doc__title" id="settings-title">Paramètres de l'agent</h2>
+        <header className="settings__head">
+          <h2 className="settings__title" id="settings-title">
+            Paramètres de ClawBot
+          </h2>
           <button
             type="button"
-            className="iconbtn doc__close"
+            className="iconbtn"
             onClick={() => dialogRef.current?.close()}
-            aria-label="Fermer les paramètres"
+            aria-label="Fermer les paramètres de ClawBot"
             title="Fermer"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -86,15 +74,19 @@ export function SettingsModal({
         </header>
 
         {round > 0 && (
-          <div className="doc__body settings__body" key={round}>
-            <SandboxSection
-              robotUrl={robotUrl}
-              serverRobotUrl={serverRobotUrl}
-              connected={connected}
-              onChange={onRobotUrlChange}
-            />
-            <SelectionSection value={selectionMode} onChange={onSelectionModeChange} />
-            <AgentSection />
+          <div className="settings__body" key={round}>
+            <Section id="settings-sandbox" title="Sandbox">
+              <SandboxField robotUrl={robotUrl} onChange={onRobotUrlChange} />
+            </Section>
+            <Section id="settings-layout" title="Disposition">
+              <LayoutPicker value={layoutPreset} onChange={onLayoutPresetChange} />
+            </Section>
+            <Section id="settings-selection" title="Sélection des objets">
+              <SelectionPicker value={selectionMode} onChange={onSelectionModeChange} />
+            </Section>
+            <Section id="settings-agent" title="Agent IA">
+              <AgentInfo understanding={understanding} />
+            </Section>
           </div>
         )}
       </div>
@@ -102,331 +94,240 @@ export function SettingsModal({
   );
 }
 
-export function GearIcon({ size = 15 }: { size?: number }) {
+/** Settings button icon: two sliders, same stroke as the other header icons. */
+export function SettingsIcon() {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M6.6 1.75h2.8l.4 1.9c.4.17.78.39 1.12.65l1.84-.62 1.4 2.42-1.45 1.29a4.6 4.6 0 0 1 0 1.3l1.45 1.29-1.4 2.42-1.84-.62c-.34.26-.72.48-1.12.65l-.4 1.9H6.6l-.4-1.9a4.6 4.6 0 0 1-1.12-.65l-1.84.62-1.4-2.42 1.45-1.29a4.6 4.6 0 0 1 0-1.3L1.84 6.1l1.4-2.42 1.84.62c.34-.26.72-.48 1.12-.65l.4-1.9Z"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinejoin="round"
-      />
-      <circle cx="8" cy="8" r="2" stroke="currentColor" strokeWidth="1.3" />
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M2.5 5h6M12.5 5h1M2.5 11h1M7.5 11h6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="10.5" cy="5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="5.5" cy="11" r="1.75" stroke="currentColor" strokeWidth="1.4" />
     </svg>
   );
 }
 
-function Message({ feedback, id }: { feedback: Feedback; id?: string }) {
-  if (!feedback) return null;
+/** The small lightning bolt of Bypass All (the same one as the former selector under the chat). */
+export function BoltIcon() {
   return (
-    <p id={id} className={`settings__msg settings__msg--${feedback.kind}`} role={feedback.kind === "bad" ? "alert" : "status"}>
-      {feedback.text}
-    </p>
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
   );
 }
 
-/* ---------- 1. sandbox ---------- */
-
-function SandboxSection({
-  robotUrl,
-  serverRobotUrl,
-  connected,
-  onChange,
-}: {
-  robotUrl: string;
-  serverRobotUrl: string;
-  connected: boolean;
-  onChange: (url: string) => void;
-}) {
-  const [draft, setDraft] = useState(robotUrl);
-  const [feedback, setFeedback] = useState<Feedback>(null);
-  const checked = checkSandboxUrl(draft);
-  const unchanged = checked.ok && checked.value === robotUrl;
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!checked.ok) {
-      setFeedback({ kind: "bad", text: checked.error });
-      return;
-    }
-    onChange(checked.value);
-    setDraft(checked.value);
-    setFeedback({ kind: "ok", text: "Adresse enregistrée : le tableau de bord s'y connecte." });
-  }
-
-  function useServerDefault() {
-    onChange(serverRobotUrl);
-    setDraft(serverRobotUrl);
-    setFeedback({ kind: "ok", text: "Adresse du serveur rétablie." });
-  }
-
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section className="settings__section" aria-labelledby="settings-sandbox">
-      <h3 id="settings-sandbox">Sandbox</h3>
-      <p className="settings__desc">Le bras et les caméras que l'agent pilote, joignables par le Tailscale de l'équipe.</p>
-
-      <div className="settings__current">
-        <span className="settings__label">Adresse actuelle</span>
-        {robotUrl ? <code>{robotUrl}</code> : <span className="settings__none">Aucune adresse</span>}
-        <span className="statusline">
-          <span className={`dot ${connected ? "dot--ok" : "dot--bad"}`} />
-          <span>{connected ? "Connecté" : "Hors ligne"}</span>
-        </span>
-      </div>
-
-      <form className="settings__form" onSubmit={submit} noValidate>
-        <label className="settings__field">
-          <span className="settings__label">Nouvelle adresse</span>
-          <span className="settings__row">
-            <input
-              value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setFeedback(null);
-              }}
-              placeholder={SANDBOX_EXAMPLE}
-              spellCheck={false}
-              autoComplete="off"
-              inputMode="url"
-              aria-invalid={feedback?.kind === "bad"}
-              aria-describedby="settings-sandbox-msg"
-            />
-            <button type="submit" className="btn btn--primary" disabled={unchanged}>
-              Enregistrer
-            </button>
-          </span>
-        </label>
-        <Message feedback={feedback} id="settings-sandbox-msg" />
-        {serverRobotUrl && serverRobotUrl !== robotUrl && (
-          <button type="button" className="settings__link" onClick={useServerDefault}>
-            Rétablir l'adresse du serveur ({serverRobotUrl})
-          </button>
-        )}
-      </form>
+    <section className="settings__section" aria-labelledby={id}>
+      <h3 id={id}>{title}</h3>
+      {children}
     </section>
   );
 }
 
-/* ---------- 2. object selection ---------- */
+/* ---------- sandbox: one field, « Enregistrer » only once something changed ---------- */
 
-function SelectionSection({ value, onChange }: { value: SelectionMode; onChange: (mode: SelectionMode) => void }) {
+function SandboxField({ robotUrl, onChange }: { robotUrl: string; onChange: (url: string) => void }) {
+  const [draft, setDraft] = useState(robotUrl);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = draft.trim().replace(/\/+$/, "") !== robotUrl;
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const checked = checkSandboxUrl(draft);
+    if (!checked.ok) {
+      setError(checked.error);
+      return;
+    }
+    // the new address becomes the reference: the dashboard reconnects to it at once, the button goes away
+    onChange(checked.value);
+    setDraft(checked.value);
+    setError(null);
+  }
+
+  return (
+    <form className="settings__field" onSubmit={submit} noValidate>
+      <label className="settings__label" htmlFor="settings-sandbox-url">
+        Adresse de la sandbox
+      </label>
+      <span className="settings__row">
+        <input
+          id="settings-sandbox-url"
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+          }}
+          placeholder={SANDBOX_EXAMPLE}
+          spellCheck={false}
+          autoComplete="off"
+          inputMode="url"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? "settings-sandbox-error" : undefined}
+        />
+        {dirty && (
+          <button type="submit" className="btn btn--primary">
+            Enregistrer
+          </button>
+        )}
+      </span>
+      {error && (
+        <p id="settings-sandbox-error" className="settings__error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/* ---------- radio group keyboard pattern, shared by the two pickers ---------- */
+
+function useRadioKeys<T>(ids: T[], onChange: (id: T) => void) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-
-  // radio group keyboard pattern: arrows move the choice (and the focus), Tab leaves the group
   function onKeyDown(e: KeyboardEvent, i: number) {
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!step) return;
     e.preventDefault();
-    const next = (i + step + SELECTION_MODES.length) % SELECTION_MODES.length;
-    onChange(SELECTION_MODES[next].id);
+    const next = (i + step + ids.length) % ids.length;
+    onChange(ids[next]);
     refs.current[next]?.focus();
   }
+  const ref = (i: number) => (el: HTMLButtonElement | null) => {
+    refs.current[i] = el;
+  };
+  return { onKeyDown, ref };
+}
 
+/* ---------- layout presets: cards with a miniature of the dashboard ---------- */
+
+function LayoutPicker({ value, onChange }: { value: LayoutPreset; onChange: (preset: LayoutPreset) => void }) {
+  const keys = useRadioKeys(LAYOUT_PRESETS.map((p) => p.id), onChange);
   return (
-    <section className="settings__section" aria-labelledby="settings-selection">
-      <h3 id="settings-selection">Sélection des objets</h3>
-      <p className="settings__desc">
-        Quand plusieurs objets correspondent à la consigne. Appliqué dès la prochaine consigne, pour toute la conversation.
-      </p>
-      <div className="choice" role="radiogroup" aria-labelledby="settings-selection">
+    <div className="layouts" role="radiogroup" aria-labelledby="settings-layout">
+      {LAYOUT_PRESETS.map((p, i) => {
+        const on = p.id === value;
+        return (
+          <button
+            key={p.id}
+            ref={keys.ref(i)}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            tabIndex={on ? 0 : -1}
+            className={`layouts__opt ${on ? "layouts__opt--on" : ""}`}
+            onClick={() => onChange(p.id)}
+            onKeyDown={(e) => keys.onKeyDown(e, i)}
+          >
+            <LayoutPreview preset={p.id} />
+            <span className="layouts__label">{p.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Miniature of the real desktop layout: header, conversation on the left, then statistics and cameras. */
+function LayoutPreview({ preset }: { preset: LayoutPreset }) {
+  return (
+    <span className={`lp lp--${preset}`} aria-hidden="true">
+      <span className="lp__bar" />
+      <span className="lp__body">
+        <span className="lp__chat">
+          <span className="lp__line" />
+          <span className="lp__line lp__line--short" />
+          <span className="lp__input" />
+        </span>
+        {preset === "full" && (
+          <span className="lp__stats">
+            <span className="lp__card" />
+            <span className="lp__card" />
+            <span className="lp__card" />
+          </span>
+        )}
+        {preset !== "chat" && (
+          <span className="lp__cams">
+            <span className="lp__cam" />
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
+
+/* ---------- object selection: compact segmented control ---------- */
+
+function SelectionPicker({ value, onChange }: { value: SelectionMode; onChange: (mode: SelectionMode) => void }) {
+  const keys = useRadioKeys(SELECTION_MODES.map((m) => m.id), onChange);
+  const current = SELECTION_MODES.find((m) => m.id === value) ?? SELECTION_MODES[0];
+  return (
+    <div className="settings__field">
+      <div className="segmented" role="radiogroup" aria-labelledby="settings-selection" aria-describedby="settings-selection-help">
         {SELECTION_MODES.map((m, i) => {
           const on = m.id === value;
           return (
             <button
               key={m.id}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
+              ref={keys.ref(i)}
               type="button"
               role="radio"
               aria-checked={on}
               tabIndex={on ? 0 : -1}
-              className={`choice__opt choice__opt--${m.id} ${on ? "choice__opt--on" : ""}`}
+              className={`segmented__opt ${on ? "segmented__opt--on" : ""}`}
               onClick={() => onChange(m.id)}
-              onKeyDown={(e) => onKeyDown(e, i)}
+              onKeyDown={(e) => keys.onKeyDown(e, i)}
             >
-              <span className="choice__radio" aria-hidden="true" />
-              <span className="choice__text">
-                <span className="choice__title">
-                  {m.label}
-                  <span className="choice__sub">{m.sub}</span>
-                </span>
-                <span className="choice__help">{m.help}</span>
-              </span>
+              {m.id === "bypass" && <BoltIcon />}
+              {m.label}
             </button>
           );
         })}
       </div>
-    </section>
+      <p id="settings-selection-help" className="settings__hint">
+        {current.help}
+      </p>
+    </div>
   );
 }
 
-/* ---------- 3. AI agent (agent server configuration) ---------- */
+/* ---------- AI agent: read-only, the provider and its secrets stay on the server ---------- */
 
-function AgentSection() {
-  const [loaded, setLoaded] = useState<AgentSettings | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [endpoint, setEndpoint] = useState("");
-  const [agent, setAgent] = useState("");
-  const [errors, setErrors] = useState<{ endpoint?: string; agent?: string }>({});
-  const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let alive = true;
-    loadAgentSettings()
-      .then((s) => {
-        if (!alive) return;
-        setLoaded(s);
-        setEndpoint(s.oreus_url);
-        setAgent(s.oreus_agent);
-        setLoadError(null);
-      })
-      .catch((err: unknown) => {
-        if (alive) setLoadError(`Réglages du serveur d'agent illisibles : ${err instanceof Error ? err.message : String(err)}`);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [attempt]);
-
-  const dirty = loaded !== null && (endpoint.trim().replace(/\/+$/, "") !== loaded.oreus_url || agent.trim() !== loaded.oreus_agent);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const url = checkEndpoint(endpoint);
-    const id = checkAgentId(agent);
-    const next = { endpoint: url.ok ? undefined : url.error, agent: id.ok ? undefined : id.error };
-    setErrors(next);
-    setFeedback(null);
-    if (!url.ok || !id.ok) return;
-    setSaving(true);
-    try {
-      const saved = await saveAgentSettings({ oreus_url: url.value, oreus_agent: id.value });
-      setLoaded(saved);
-      setEndpoint(saved.oreus_url);
-      setAgent(saved.oreus_agent);
-      setFeedback(
-        saved.persisted
-          ? { kind: "ok", text: "Réglages enregistrés : ils s'appliquent dès la prochaine consigne." }
-          : { kind: "warn", text: saved.warning ?? "Réglages appliqués jusqu'au redémarrage du serveur." },
-      );
-    } catch (err) {
-      setFeedback({ kind: "bad", text: `Échec de l'enregistrement : ${err instanceof Error ? err.message : String(err)}` });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function reset() {
-    if (!loaded) return;
-    setEndpoint(loaded.oreus_url);
-    setAgent(loaded.oreus_agent);
-    setErrors({});
-    setFeedback(null);
-  }
-
+function AgentInfo({ understanding }: { understanding: "oreus" | "rules" | null }) {
   return (
-    <section className="settings__section" aria-labelledby="settings-agent" aria-busy={!loaded && !loadError}>
-      <h3 id="settings-agent">Agent IA</h3>
-      <p className="settings__desc">
-        L'agent Oreus traduit chaque consigne en objectif. Ces réglages sont ceux du serveur d'agent, partagés par tous
-        les postes.
-      </p>
+    <>
+      <div className="settings__kv">
+        <span className="settings__label">Compréhension des consignes</span>
+        <span>
+          {understanding === "oreus" ? "Agent Oreus" : understanding === "rules" ? "Mots-clés (aucun agent configuré)" : "—"}
+        </span>
+      </div>
 
-      {loadError ? (
-        <div className="settings__form">
-          <Message feedback={{ kind: "bad", text: loadError }} />
-          <button type="button" className="btn" onClick={() => setAttempt((n) => n + 1)}>
-            Réessayer
-          </button>
-        </div>
-      ) : !loaded ? (
-        <p className="settings__desc">Lecture des réglages…</p>
-      ) : (
-        <form className="settings__form" onSubmit={submit} noValidate>
-          <label className="settings__field">
-            <span className="settings__label">Endpoint</span>
-            <input
-              value={endpoint}
-              onChange={(e) => {
-                setEndpoint(e.target.value);
-                setErrors((x) => ({ ...x, endpoint: undefined }));
-                setFeedback(null);
-              }}
-              placeholder={ENDPOINT_EXAMPLE}
-              spellCheck={false}
-              autoComplete="off"
-              inputMode="url"
-              aria-invalid={Boolean(errors.endpoint)}
-              aria-describedby="settings-endpoint-help"
-            />
-            <span id="settings-endpoint-help" className={errors.endpoint ? "settings__error" : "settings__hint"}>
-              {errors.endpoint ?? "API d'inférence Oreus (compatible OpenAI) : compréhension des consignes et dictée vocale."}
-            </span>
-          </label>
-
-          <label className="settings__field">
-            <span className="settings__label">Identifiant de l'agent</span>
-            <input
-              value={agent}
-              onChange={(e) => {
-                setAgent(e.target.value);
-                setErrors((x) => ({ ...x, agent: undefined }));
-                setFeedback(null);
-              }}
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={Boolean(errors.agent)}
-              aria-describedby="settings-agent-help"
-            />
-            <span id="settings-agent-help" className={errors.agent ? "settings__error" : "settings__hint"}>
-              {errors.agent ?? "Agent Oreus appelé pour lire les consignes (champ model de la requête)."}
-            </span>
-          </label>
-
-          <dl className="settings__facts">
-            <div>
-              <dt>Clé API de l'agent</dt>
-              <dd>
-                <span className={`dot ${loaded.oreus_key ? "dot--ok" : ""}`} />
-                {loaded.oreus_key ? "Configurée" : "Absente : consignes lues par mots-clés"}
-              </dd>
-            </div>
-            <div>
-              <dt>Dictée vocale</dt>
-              <dd>
-                <span className={`dot ${loaded.transcription ? "dot--ok" : ""}`} />
-                {loaded.transcription ? "Disponible" : "Indisponible : pas de clé ASR"}
-              </dd>
-            </div>
-            {loaded.dry_run && (
-              <div>
-                <dt>Exécution</dt>
-                <dd>
-                  <span className="dot" />
-                  Simulation : la sandbox n'est jamais appelée
-                </dd>
-              </div>
-            )}
-          </dl>
-          <p className="settings__hint">
-            Les clés restent dans la configuration du serveur (fichier <code>.env</code>) et ne transitent jamais par le
-            navigateur.
+      <aside className="note" aria-labelledby="settings-advanced">
+        <svg className="note__icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M8 7.25v3.5M8 5.1v.1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+        <div className="note__body">
+          <h4 id="settings-advanced">Configuration avancée</h4>
+          <p>
+            Pour des raisons de sécurité et de conformité légale, les informations sensibles telles que les clés API et
+            les secrets d'authentification ne peuvent pas être modifiées depuis cette interface.
           </p>
-
-          <Message feedback={feedback} />
-          <div className="settings__actions">
-            <button type="button" className="btn" onClick={reset} disabled={!dirty || saving}>
-              Annuler
-            </button>
-            <button type="submit" className="btn btn--primary" disabled={!dirty || saving}>
-              {saving ? "Enregistrement…" : "Enregistrer"}
-            </button>
-          </div>
-        </form>
-      )}
-    </section>
+          <p>
+            Pour changer de fournisseur ou d'agent IA, veuillez modifier les variables correspondantes dans le fichier{" "}
+            <code>.env</code>, puis redémarrer le service concerné.
+          </p>
+          <details className="note__more">
+            <summary>Pourquoi ?</summary>
+            <ul>
+              <li>Ne jamais faire apparaître une clé ou un secret dans le navigateur (code, requêtes, outils de développement).</li>
+              <li>Empêcher leur interception ou leur réutilisation par une personne non autorisée.</li>
+              <li>
+                Respecter les engagements de confidentialité, les conditions d'utilisation des fournisseurs d'IA et, le
+                cas échéant, les règles de protection des données applicables (RGPD notamment).
+              </li>
+            </ul>
+          </details>
+        </div>
+      </aside>
+    </>
   );
 }

@@ -4,9 +4,19 @@ import { CameraFeed } from "./components/CameraFeed";
 import { CameraModal, type CameraTarget } from "./components/CameraModal";
 import { ChatPanel } from "./components/ChatPanel";
 import { InfoTip } from "./components/InfoTip";
-import { GearIcon, SettingsModal } from "./components/SettingsModal";
+import { SettingsIcon, SettingsModal } from "./components/SettingsModal";
 import { StatsPanel } from "./components/StatsPanel";
-import { applyStatsCommand, dashboardLayout, hasStatistics, statsVisible } from "./lib/layout";
+import {
+  applyStatsCommand,
+  DEFAULT_LAYOUT_PRESET,
+  hasStatistics,
+  isLayoutPreset,
+  presetAfterCommand,
+  presetAllowsStats,
+  presetLayout,
+  statsVisible,
+  type LayoutPreset,
+} from "./lib/layout";
 import { DEFAULT_SELECTION_MODE, runRequest, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
@@ -15,6 +25,8 @@ import { useCameraFrames } from "./lib/useCameraFrames";
 type Theme = "light" | "dark";
 
 const THEME_KEY = "clawbot:theme";
+// layout preset chosen in the settings window, remembered by the browser like the theme
+const LAYOUT_KEY = "clawbot:layout";
 const URL_KEY = "clawbot:robot";
 // v2: the old key saved every camera on each load, it would override the new default
 const CAMS_KEY = "clawbot:cameras:v2";
@@ -43,6 +55,11 @@ function probeImage(url: string): Promise<boolean> {
   });
 }
 
+function initialLayoutPreset(): LayoutPreset {
+  const saved = localStorage.getItem(LAYOUT_KEY);
+  return isLayoutPreset(saved) ? saved : DEFAULT_LAYOUT_PRESET;
+}
+
 function initialTheme(): Theme {
   const saved = localStorage.getItem(THEME_KEY);
   if (saved === "light" || saved === "dark") return saved;
@@ -52,9 +69,11 @@ function initialTheme(): Theme {
 export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [robotUrl, setRobotUrl] = useState(() => localStorage.getItem(URL_KEY) ?? "");
-  // sandbox address configured on the agent server: the default, offered again in the settings window
-  const [serverRobotUrl, setServerRobotUrl] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // presentation preference: what the dashboard may show (never what is available)
+  const [layoutPreset, setLayoutPreset] = useState<LayoutPreset>(initialLayoutPreset);
+  // how the agent server reads instructions (Oreus agent or keywords): no provider detail reaches the browser
+  const [understanding, setUnderstanding] = useState<"oreus" | "rules" | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // missions sent and not finished yet: the operator may keep sending, the server queues the arm's work
   const [active, setActive] = useState(0);
@@ -77,11 +96,11 @@ export default function App() {
   useEffect(() => {
     fetch("/health")
       .then((r) => r.json())
-      .then((h: { robot_url?: string; scenarios?: Scenario[]; transcription?: boolean }) => {
+      .then((h: { robot_url?: string; scenarios?: Scenario[]; transcription?: boolean; understanding?: string }) => {
         setScenarios(h.scenarios ?? []);
         setDictation(h.transcription === true);
+        if (h.understanding === "oreus" || h.understanding === "rules") setUnderstanding(h.understanding);
         if (h.robot_url) {
-          setServerRobotUrl(h.robot_url);
           setRobotUrl((cur) => cur || (h.robot_url as string));
         }
       })
@@ -92,6 +111,10 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(LAYOUT_KEY, layoutPreset);
+  }, [layoutPreset]);
 
   useEffect(() => {
     localStorage.setItem(CAMS_KEY, JSON.stringify(cameras));
@@ -184,8 +207,10 @@ export default function App() {
   const { frames, lost } = useCameraFrames(srcs, connected);
   const shownCameras = useMemo(() => cameras.filter((id) => frames[feeds[id].src]), [cameras, feeds, frames]);
   const statsAvailable = useMemo(() => hasStatistics(robot, compute), [robot, compute]);
-  const layout = dashboardLayout(shownCameras.length > 0, statsAvailable);
-  const showStats = statsVisible(layout, statsAvailable, statsOpen);
+  // the preset decides what may be shown; availability still decides what can be (no empty area, no placeholder)
+  const statsAllowed = statsAvailable && presetAllowsStats(layoutPreset);
+  const layout = presetLayout(layoutPreset, shownCameras.length > 0, statsAvailable);
+  const showStats = statsVisible(layout, statsAllowed, statsOpen);
   const statsPanel = layout === "cameras" && showStats;
   const camerasShown = layout === "cameras";
 
@@ -236,6 +261,8 @@ export default function App() {
       }
       // statistics command: a UI state change, not only a text confirmation
       if (ui) setStatsOpen((cur) => applyStatsCommand(cur, ui));
+      // asking to show something the layout preset hides brings it on screen
+      if (ui) setLayoutPreset((cur) => presetAfterCommand(cur, ui));
       patch((m) => ({
         ...m,
         live: false,
@@ -254,10 +281,11 @@ export default function App() {
     (text: string) => {
       setMessages((prev) => [...prev, { id: nextMessageId++, role: "user", text }]);
       // the dashboard as the operator sees it, so a display command is answered for the real layout
-      const display = { cameras: camerasShown, stats: statsAvailable };
+      // what the dashboard can show: a « show » command switches the preset to a layout that includes it
+      const display = { cameras: shownCameras.length > 0, stats: statsAvailable };
       return stream("/run", { ...runRequest(text, robotUrl, selectionMode), display });
     },
-    [robotUrl, selectionMode, stream, camerasShown, statsAvailable],
+    [robotUrl, selectionMode, stream, shownCameras, statsAvailable],
   );
 
   // examples: each scenario's instruction, plus the agent's own commands (load a scenario, toggle a camera)
@@ -266,11 +294,11 @@ export default function App() {
     if (scenarios.length) list.splice(1, 0, `Charge le scénario ${scenarios[0].id}`);
     list.push(cameras.includes("gripper") ? "Masque la caméra pince" : "Affiche la caméra pince");
     // the statistics tab only exists next to the cameras
-    if (camerasShown && statsAvailable) {
+    if (camerasShown && statsAllowed) {
       list.push(statsOpen ? "Masque les statistiques" : "Affiche les statistiques");
     }
     return list;
-  }, [scenarios, cameras, camerasShown, statsAvailable, statsOpen]);
+  }, [scenarios, cameras, camerasShown, statsAllowed, statsOpen]);
 
   return (
     <div className="app">
@@ -293,18 +321,12 @@ export default function App() {
             type="button"
             className="iconbtn"
             onClick={() => setSettingsOpen(true)}
-            aria-label={
-              selectionMode === "bypass"
-                ? "Ouvrir les paramètres de l'agent (Bypass All actif)"
-                : "Ouvrir les paramètres de l'agent"
-            }
+            aria-label="Ouvrir les paramètres de ClawBot"
             aria-haspopup="dialog"
             aria-expanded={settingsOpen}
-            title={selectionMode === "bypass" ? "Paramètres · Bypass All actif" : "Paramètres"}
+            title="Paramètres"
           >
-            <GearIcon />
-            {/* Bypass All lets the agent choose on its own: it stays visible once the window is closed */}
-            {selectionMode === "bypass" && <span className="iconbtn__badge" aria-hidden="true" />}
+            <SettingsIcon />
           </button>
           <InfoTip />
           <button
@@ -344,7 +366,7 @@ export default function App() {
             aria-label={layout === "statistics" ? "Statistiques" : "Caméras"}
           >
             {/* the tab only exists next to the cameras, and only when there are statistics to show */}
-            {layout === "cameras" && statsAvailable && (
+            {layout === "cameras" && statsAllowed && (
               <button
                 type="button"
                 className={`drawer-toggle ${statsOpen ? "drawer-toggle--open" : ""}`}
@@ -403,11 +425,12 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         robotUrl={robotUrl}
-        serverRobotUrl={serverRobotUrl}
         onRobotUrlChange={setRobotUrl}
-        connected={connected}
+        layoutPreset={layoutPreset}
+        onLayoutPresetChange={setLayoutPreset}
         selectionMode={selectionMode}
         onSelectionModeChange={setSelectionMode}
+        understanding={understanding}
       />
     </div>
   );

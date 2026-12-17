@@ -53,12 +53,15 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
 
 `python -m clawbot serve` sert l'interface construite dans `code/ui/dist` et la relie à l'agent :
 
-- **settings window** (gear button in the header, next to the documentation « ? » and the theme toggle), in three
-  sections: *Sandbox* (current address, edit and save, validated; reset to the server address), *Sélection des
-  objets* (Manual Selection / Bypass All) and *Agent IA* (Oreus endpoint and agent id, read with `GET /settings` and
-  saved with `PUT /settings` into the config file `IQ_CONFIG` / `config.json`, applied from the next instruction;
-  the API keys stay server-side, the window only shows whether they are set). The sandbox address is prefilled from
-  the configuration and remembered by the browser;
+- **« Paramètres de ClawBot »** (sliders button in the header, next to the documentation « ? » and the theme toggle):
+  *Sandbox* (one field holding the current address; « Enregistrer » appears only once it changed, the address is
+  validated then applied at once and remembered by the browser), *Disposition* (three presets with a miniature:
+  chatbot only, the default; chatbot + cameras; chatbot + cameras + statistics; remembered by the browser under
+  `clawbot:layout`. A preset only decides what may be shown: cameras and statistics are never shown empty, and an
+  agent command such as « Affiche les statistiques » switches to a preset that shows them), *Sélection des objets*
+  (Manual Selection / Bypass All) and *Agent IA* (read-only: Oreus agent or keywords). The AI provider, the agent
+  and every key are set only in `.env` (`IQ_OREUS_URL`, `IQ_OREUS_AGENT`, `IQ_OREUS_KEY`, …) and never reach the
+  browser;
 - tout passe par le chat. **« Charge le scénario S3 »** (ou « passe au scénario 2 », « recharge la scène ») recharge
   ce scénario, ce qui remet sa scène à l'état initial, puis décrit la scène vue ;
 - une consigne est exécutée sur la scène présente (sans rechargement) ; les consignes officielles et ces commandes
@@ -71,7 +74,7 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
 - si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ; **le message suivant est lu comme la
   réponse** et complète la consigne en attente (« Laisse-le en place », « Mets-les sur le plateau jaune ») ;
-- **object selection mode** (settings window, kept for the whole conversation; the gear button shows a dot while Bypass All is on): *Sélection manuelle* (default)
+- **object selection mode** (settings window, kept for the whole conversation): *Sélection manuelle* (default)
   keeps the question above when several objects match; *Bypass All* lets the agent pick the object itself from the
   perceived scene: the user's description first, objects already in a tray excluded, the object designated earlier in
   the conversation, then the one closest to the gripper. With no eligible object or a tie (< 1 cm), it still asks.
@@ -82,7 +85,7 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   tout de suite ;
 - **règles annoncées** : « Les grands cubes vont sur le plateau rouge », « Oublie les règles », « Quelles sont les
   règles ? » sont retenues ou rappelées tout de suite, sans bouger le bras ; « Range la zone de travail » les applique ;
-- **dictation**: the microphone button in the input field records the instruction spoken aloud; a second click
+- **dictation** (hidden from the interface for now, `DICTATION_UI_ENABLED` in `ui/src/lib/useDictation.ts`; the code and `POST /transcribe` are kept): the microphone button in the input field records the instruction spoken aloud; a second click
   stops recording (Escape cancels it) and the text recognized by Qwen3-ASR-1.7B is inserted in the field, to be
   reviewed and edited before sending (see "Dictation" below);
 - caméras du dessus, de la pince et de profondeur en direct ; état du bras dans le panneau de statistiques.

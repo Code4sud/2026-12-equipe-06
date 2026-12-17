@@ -3,7 +3,7 @@ import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
 import { tokenRecap } from "../lib/telemetry";
 import { EVENTS, type ChatMessage, type PlanStep } from "../lib/types";
-import { dictationSupported, useDictation } from "../lib/useDictation";
+import { DICTATION_UI_ENABLED, dictationSupported, useDictation } from "../lib/useDictation";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
@@ -46,7 +46,7 @@ export function ChatPanel({
   }, []);
   const mic = useDictation({ onText: insertTranscript });
   const { cancel: cancelDictation, clearError: clearDictationError } = mic;
-  const showMic = dictation && dictationSupported();
+  const showMic = DICTATION_UI_ENABLED && dictation && dictationSupported();
   const recording = mic.state === "recording";
   const transcribing = mic.state === "transcribing";
 

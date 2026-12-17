@@ -1,4 +1,4 @@
-"""Configuration : variables d'environnement IQ_API_URL / IQ_OREUS_KEY / IQ_OREUS_ASR_KEY / IQ_RUNS_DIR / IQ_CALIBRATION_FILE, ou fichier JSON (IQ_CONFIG, défaut code/config.json).
+"""Configuration : variables d'environnement IQ_API_URL / IQ_OREUS_URL / IQ_OREUS_AGENT / IQ_OREUS_KEY / IQ_OREUS_ASR_KEY / IQ_RUNS_DIR / IQ_CALIBRATION_FILE, ou fichier JSON (IQ_CONFIG, défaut code/config.json).
 
 Ne contient que des réglages du matériel et de l'agent, jamais de position d'objet d'un scénario.
 """
@@ -51,6 +51,9 @@ def load_config() -> Config:
             if hasattr(cfg, k):
                 setattr(cfg, k, v)
     cfg.api_url = os.environ.get("IQ_API_URL", cfg.api_url)
+    # fournisseur et agent IA : réglés côté serveur uniquement (.env), jamais depuis le navigateur
+    cfg.oreus_url = os.environ.get("IQ_OREUS_URL") or cfg.oreus_url
+    cfg.oreus_agent = os.environ.get("IQ_OREUS_AGENT") or cfg.oreus_agent
     cfg.oreus_api_key = os.environ.get("IQ_OREUS_KEY", cfg.oreus_api_key)
     cfg.oreus_asr_api_key = os.environ.get("IQ_OREUS_ASR_KEY", cfg.oreus_asr_api_key)
     cfg.oreus_asr_model = os.environ.get("IQ_OREUS_ASR_MODEL", cfg.oreus_asr_model)
@@ -59,16 +62,3 @@ def load_config() -> Config:
     cfg.calibration_file = os.environ.get("IQ_CALIBRATION_FILE", cfg.calibration_file)
     return cfg
 
-
-def save_config(updates: dict, path: Path | None = None) -> None:
-    """Écrit des réglages dans le fichier de configuration JSON, en gardant les autres clés (dont la clé API).
-
-    Écriture atomique (fichier temporaire puis remplacement) : un échec laisse l'ancien fichier intact.
-    """
-    path = Path(path or config_path())
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    data.update(updates)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)

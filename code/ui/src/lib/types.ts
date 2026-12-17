@@ -9,6 +9,14 @@ export interface LogEntry {
   /** of which prompt (usage.prompt_tokens) and completion (usage.completion_tokens) */
   tokens_in?: number;
   tokens_out?: number;
+  /** event "steps": the whole action plan, ticked as the mission goes (the latest entry is the current state) */
+  steps?: PlanStep[];
+}
+
+/** One step of the agent's action plan (clawbot Context.step). */
+export interface PlanStep {
+  label: string;
+  state: "todo" | "doing" | "done" | "failed" | "skipped";
 }
 
 export interface RunResult {
@@ -86,4 +94,5 @@ export const EVENTS: Record<string, string> = {
   failure: "Échec",
   question: "Question",
   queue: "File d'attente",
+  steps: "Plan d'action",
 };

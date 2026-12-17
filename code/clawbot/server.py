@@ -16,7 +16,7 @@ Les relais lisent chaque ressource au plus une fois par seconde, quel que soit l
   GET  /                -> l'interface construite par Vite (code/ui/dist)
 
 Flux NDJSON : une ligne {"type": "log", "entry": {ts, event, detail}} par étape du journal, dès qu'elle a lieu
-(dont le raisonnement de l'agent), puis une ligne {"type": "result", ...} au format RunResult de l'interface.
+(dont le raisonnement de l'agent et, event "steps", le plan d'action coché : entry.steps = [{label, state}]), puis une ligne {"type": "result", ...} au format RunResult de l'interface.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ UI_DIST = Path(__file__).resolve().parent.parent / "ui" / "dist"
 EVENT_OF = {"raisonnement": "reasoning", "perception": "perception", "compréhension": "intent",
             "décision": "plan", "plan": "plan", "robot": "command", "saisie": "observation",
             "vérification": "verification", "scénario": "status", "bilan": "status",
-            "question": "question", "erreur": "failure"}
+            "question": "question", "erreur": "failure", "étapes": "steps"}
 
 
 class Display(BaseModel):
@@ -95,6 +95,8 @@ def to_entry(e: dict) -> dict:
     entry = {"ts": e["t"], "event": EVENT_OF.get(e["kind"], e["kind"]), "detail": detail}
     if e.get("tokens"):  # tokens Oreus réellement consommés par cette étape (total, entrée, sortie)
         entry.update({k: e.get(k, 0) for k in ("tokens", "tokens_in", "tokens_out")})
+    if "steps" in e:  # plan d'action complet, coché au fil de la mission (Context.step)
+        entry["steps"] = e["steps"]
     return entry
 
 

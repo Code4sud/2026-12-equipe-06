@@ -27,7 +27,7 @@ class NotFound(Ambiguity):
 
 # synonymes ramenés au vocabulaire de la perception (texte sans accents, en minuscules)
 SYNONYMS = [
-    (r"plate-?formes?|bacs?|plaques?|zones?|supports?|socles?|tablettes?|paniers?|receptacles?", "plateau"),
+    (r"plate-?formes?|bacs?|plaques?|zones?(?! de travail)|supports?|socles?|tablettes?|paniers?|receptacles?", "plateau"),
     (r"boites?|blocs?|briques?|pieces?|caisses?|cubes?", "cube"),
     (r"azur|marine|cyan|ciel|bleue?s?", "bleu"),
     (r"ecarlates?|bordeaux|carmin|vermillon|cerises?|rouges?", "rouge"),
@@ -269,7 +269,7 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
     if tray:
         ctx.think(explain_choice(scene["trays"], goal["tray"], "plateau", tray))
 
-    cube, _, cause = pick(ctx, cube, max_attempts)
+    cube, _, cause = ctx.pick(cube, max_attempts)
     if cube is None:
         return {"ok": False, "cause": cause}
     if goal["action"] == "take":
@@ -278,7 +278,7 @@ def solve(ctx, goal: dict, scene: dict, max_attempts: int = 3) -> dict:
 
     ctx.think(f"Je transporte le cube au-dessus de {tray['id']}, je le pose à {RELEASE_GAP * 1000:.0f} mm du fond "
               f"et j'ouvre la pince ; puis je replie le bras pour que la caméra du dessus voie le résultat.")
-    drop(ctx, cube, tray)
+    ctx.drop(cube, tray)
     ctx.park()
     final = ctx.observe("scène finale")
     tx, ty = tray["xyz"][:2]

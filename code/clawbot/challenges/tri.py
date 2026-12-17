@@ -16,9 +16,12 @@ import re
 import numpy as np
 
 from ..perception import point_in_tray
-from .manipulation import ALLOWED, Ambiguity, NotFound, canon, describe, drop, pick, select
+from .manipulation import ALLOWED, Ambiguity, NotFound, canon, describe, select
 
 SAME = "same"  # destination « plateau de même couleur que le cube »
+KEEP = "keep"  # destination « ne pas bouger » (réponse « laisse-le » à une question de l'agent)
+SLOTS = 5  # emplacements de dépôt par plateau (tray_slots)
+PIN_RADIUS = 0.04  # m : un cube épinglé est retrouvé à moins de 4 cm de sa dernière position connue
 MAX_RULES = 6
 RELEASE_EXTRA = 15.0  # degrés d'ouverture au-delà de l'angle de prise : lâcher sans balayer les voisins
 
@@ -46,25 +49,37 @@ def _cube_spec(text: str) -> dict:
     return spec
 
 
-def parse(instruction: str) -> dict | None:
-    """Règles de tri par mots-clés ; None si la consigne n'est pas un tri (elle relève alors d'un autre défi)."""
-    t = canon(instruction)
-    plural = bool(re.search(r"\b(les|tous|toutes|chaque|ces)\b", t))
-    verb = bool(re.search(SORT_VERB, t))
-    if re.search(BY_COLOR, t) and (plural or verb):  # « range les (petits) cubes selon leur couleur »
-        head = re.split(r"\b(sur|dans|selon|par)\b", t)[0]
-        cube = {k: v for k, v in _cube_spec(head).items() if k != "side"}
-        return {"action": "sort", "rules": [{"cube": cube, "tray": {"color": SAME}}]}
-    if not plural:  # « range le cube bleu sur le plateau bleu » : un seul cube, c'est une manipulation
-        return None
+def clause_rules(t: str) -> list[dict]:
+    """Règles « <cubes> sur/dans <plateau> » d'un texte déjà normalisé (canon), une par proposition.
+
+    « les grands cubes sur le plateau rouge et les petits sur le bleu » -> 2 règles ; « le bleu le plus à droite qui va
+    sur le plateau jaune » -> 1 règle (côté compris)."""
     rules = []
-    for clause in re.split(r"\bet\b|,|;", t):  # « les grands cubes sur le plateau rouge et les petits sur le bleu »
+    for clause in re.split(r"\bet\b|,|;|\bsauf\b|\bmais\b", t):
         m = re.search(r"\b(sur|dans)\b", clause)
         if not m:
             continue
         tray = {k: v for k, v in _cube_spec(clause[m.end():]).items() if k != "size"}
         if tray:
             rules.append({"cube": _cube_spec(clause[:m.start()]), "tray": tray})
+    return rules
+
+
+def parse(instruction: str) -> dict | None:
+    """Règles de tri par mots-clés ; None si la consigne n'est pas un tri (elle relève alors d'un autre défi)."""
+    t = canon(instruction)
+    plural = bool(re.search(r"\b(les|tous|toutes|chaque|ces)\b", t))
+    verb = bool(re.search(SORT_VERB, t))
+    if re.search(BY_COLOR, t) and (plural or verb):  # « range les (petits) cubes selon leur couleur »
+        main, _, exception = t.partition(" sauf ")
+        head = re.split(r"\b(sur|dans|selon|par)\b", main)[0]
+        cube = {k: v for k, v in _cube_spec(head).items() if k != "side"}
+        # « sauf le bleu le plus à droite qui va sur le plateau jaune » : l'exception passe avant la règle générale
+        exceptions = [{"cube": {**cube, **r["cube"]}, "tray": r["tray"]} for r in clause_rules(exception)]
+        return {"action": "sort", "rules": exceptions + [{"cube": cube, "tray": {"color": SAME}}]}
+    if not plural:  # « range le cube bleu sur le plateau bleu » : un seul cube, c'est une manipulation
+        return None
+    rules = clause_rules(t)
     if not rules and not verb:
         return None  # « prends les cubes » sans destination : pas un tri
     if not rules:
@@ -88,7 +103,7 @@ def from_llm(answer: dict) -> dict:
             if v not in ALLOWED.get(k, ()):
                 raise ValueError(f"cube.{k} = {v!r} non reconnu")
         for k, v in tray.items():
-            if k == "size" or (v not in ALLOWED.get(k, ()) and not (k == "color" and v == SAME)):
+            if k == "size" or (v not in ALLOWED.get(k, ()) and not (k == "color" and v in (SAME, KEEP))):
                 raise ValueError(f"tray.{k} = {v!r} non reconnu")
         out.append({"cube": cube, "tray": tray})
     return {"action": "sort", "rules": out}
@@ -101,6 +116,8 @@ def describe_rule(rule: dict) -> str:
                      + ([c["color"] + "s"] if c.get("color") else [])) + side.get(c.get("side"), "")
     if rule["tray"].get("color") == SAME:
         return f"{cubes} sur le plateau de leur couleur"
+    if rule["tray"].get("color") == KEEP:
+        return f"{cubes} laissés en place"
     return f"{cubes} sur {describe(rule['tray'], 'plateau')}"
 
 
@@ -110,30 +127,60 @@ def describe_goal(goal: dict) -> str:
 
 # ---------------------------------------------------------------- planification
 
+def _same_kind(cube: dict, spec: dict) -> bool:
+    return all(cube.get(k) == v for k, v in spec.items() if k in ("color", "size"))
+
+
 def _matches(cube: dict, spec: dict, cubes: list[dict]) -> bool:
-    if any(cube.get(k) != v for k, v in spec.items() if k in ("color", "size")):
+    if not _same_kind(cube, spec):
         return False
+    if "at" in spec:  # cube épinglé (pin_sides) : le plus proche de sa dernière position connue
+        near = [c for c in cubes if _same_kind(c, spec) and math.dist(c["xyz"][:2], spec["at"]) < PIN_RADIUS]
+        return bool(near) and min(near, key=lambda c: math.dist(c["xyz"][:2], spec["at"])) is cube
     if "side" not in spec:
         return True
-    group = sorted((c for c in cubes if all(c.get(k) == v for k, v in spec.items() if k in ("color", "size"))),
-                   key=lambda c: c["px"][0])
+    group = sorted((c for c in cubes if _same_kind(c, spec)), key=lambda c: c["px"][0])
     pick_ = {"gauche": group[0], "droite": group[-1], "milieu": group[len(group) // 2]}[spec["side"]]
     return pick_ is cube
+
+
+def pin_sides(rules: list[dict], scene: dict) -> list[dict]:
+    """« Le bleu le plus à droite » se lit UNE fois, sur la scène de départ : une fois des cubes déplacés, ce ne serait
+    plus le même. La règle désigne ensuite ce cube par sa position (mise à jour à chaque dépôt)."""
+    out = []
+    for r in rules:
+        spec = r["cube"]
+        if "side" in spec:
+            chosen = next((c for c in scene["cubes"] if _matches(c, spec, scene["cubes"])), None)
+            spec = {k: v for k, v in spec.items() if k != "side"}
+            spec["at"] = list(chosen["xyz"][:2]) if chosen else [99.0, 99.0]  # absent : la règle ne vise rien
+        out.append({"cube": spec, "tray": r["tray"]})
+    return out
+
+
+def rule_of(cube: dict, rules: list[dict], cubes: list[dict]) -> dict | None:
+    return next((r for r in rules if _matches(cube, r["cube"], cubes)), None)
+
+
+def target_spec(cube: dict, rule: dict) -> dict:
+    spec = dict(rule["tray"])
+    if spec.get("color") == SAME:
+        spec["color"] = cube["color"]
+    return spec
 
 
 def assign(scene: dict, rules: list[dict]) -> tuple[list[tuple[dict, dict]], list[tuple[dict, str]]]:
     """Destination de chaque cube selon la première règle satisfaite.
 
-    Rend (à déplacer : [(cube, plateau)], laissés : [(cube, raison)]). Les cubes déjà dans leur plateau et ceux
-    qu'aucune règle ne vise ne figurent dans aucune liste. Plusieurs plateaux possibles pour un cube -> Ambiguity."""
+    Rend (à déplacer : [(cube, plateau)], laissés : [(cube, raison)]). Les cubes déjà dans leur plateau, ceux
+    qu'aucune règle ne vise et ceux qu'une règle dit de laisser ne figurent dans aucune liste.
+    Plusieurs plateaux possibles pour un cube -> Ambiguity."""
     todo, left = [], []
     for cube in scene["cubes"]:
-        rule = next((r for r in rules if _matches(cube, r["cube"], scene["cubes"])), None)
-        if rule is None:
+        rule = rule_of(cube, rules, scene["cubes"])
+        if rule is None or rule["tray"].get("color") == KEEP:
             continue
-        spec = dict(rule["tray"])
-        if spec.get("color") == SAME:
-            spec["color"] = cube["color"]
+        spec = target_spec(cube, rule)
         try:
             tray = select(scene["trays"], spec, "plateau")
         except NotFound:
@@ -164,46 +211,102 @@ def choose_slot(tray: dict, occupants: list[dict], expected: int) -> tuple[float
     return max(corners, key=lambda s: min(math.dist(s, o["xyz"][:2]) for o in occupants))
 
 
-# ---------------------------------------------------------------- exécution
-
 def _order(todo: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
     """Le cube le plus proche du bras d'abord : trajets courts, et la scène se dégage vers l'extérieur."""
     return sorted(todo, key=lambda ct: math.hypot(*ct[0]["xyz"][:2]))
 
 
-def solve(ctx, goal: dict, scene: dict) -> dict:
-    cfg = ctx.cfg
-    rules = goal["rules"]
+def capacity_issues(scene: dict, rules: list[dict]) -> list[str]:
+    """Plateaux qui devraient recevoir plus de cubes qu'ils n'ont d'emplacements."""
+    load: dict[str, int] = {}
+    for cube in scene["cubes"]:
+        rule = rule_of(cube, rules, scene["cubes"])
+        if rule is None or rule["tray"].get("color") == KEEP:
+            continue
+        try:
+            tray = select(scene["trays"], target_spec(cube, rule), "plateau")
+        except Ambiguity:
+            continue
+        load[tray["id"]] = load.get(tray["id"], 0) + 1
+    return [f"{tid} devrait recevoir {n} cubes pour {SLOTS} emplacements" for tid, n in load.items() if n > SLOTS]
+
+
+def name(cube: dict) -> str:
+    return f"{cube['size']} {cube['color']}"
+
+
+# ---------------------------------------------------------------- exécution
+
+def solve(ctx, goal: dict, scene: dict, rounds: int = 2) -> dict:
+    """Planifier -> agir cube par cube (nouvelle perception après chaque dépôt) -> contrôle final -> reprise si besoin."""
+    rules = pin_sides(goal["rules"], scene)
+    initial = scene
     todo, left = assign(scene, rules)
     n_total = len(todo)
+    targeted = [c for c in scene["cubes"] if rule_of(c, rules, scene["cubes"])]
     ctx.log("décision", f"{n_total} cube(s) à ranger, {len(left)} sans plateau possible")
-    placed_ok = [c for c in scene["cubes"] if any(_matches(c, r["cube"], scene["cubes"]) for r in rules)]
     ctx.think(f"J'applique les règles aux {len(scene['cubes'])} cubes visibles : {n_total} à déplacer, "
-              f"{len(placed_ok) - n_total - len(left)} déjà au bon endroit"
+              f"{len(targeted) - n_total - len(left)} déjà au bon endroit ou à laisser"
               + (f", {len(left)} sans plateau possible" if left else "") + ".")
     for cube, why in left:
         ctx.think(f"Je laisse {cube['id']} en place : {why}.")
+    for issue in capacity_issues(scene, rules):
+        ctx.think(f"Attention : {issue} ; je les poserai au plus serré, le contrôle final dira si tout tient.")
     if not todo:
         ctx.think("Rien à déplacer : la scène respecte déjà la consigne.")
-        return {"ok": True, "moved": 0}
+        return {"ok": True, "moved": 0, "checks": []}
+    plan = _order(todo)
+    ctx.log("plan", "plan : " + " ; ".join(f"{i}. {c['id']} -> {t['id']}" for i, (c, t) in enumerate(plan, 1)))
+    ctx.think(f"Mon plan, en {len(plan)} déplacement(s), du cube le plus proche du bras au plus lointain : "
+              + " ; ".join(f"{i}. {name(c)} vers {t['id']}" for i, (c, t) in enumerate(plan, 1))
+              + ". Après chaque dépôt je regarde la table à nouveau et je recalcule ce qui reste.")
 
-    blocked: list[list[float]] = []  # positions des cubes qu'on n'a pas réussi à saisir
+    moved, failures, step = 0, [], 0
+    for rnd in range(1, rounds + 1):
+        scene, step, n_moved, fails = _execute(ctx, rules, scene, step, n_total)
+        moved += n_moved
+        failures += fails
+        ctx.park()
+        final = ctx.observe("contrôle final" if rnd == 1 else f"contrôle final (passage {rnd})")
+        check = evaluate({"rules": goal["rules"]}, initial, final)  # règles d'origine : « le plus à droite » au départ
+        ctx.log("vérification", f"contrôle final : {check}")
+        ctx.think("Contrôle final sur l'image du dessus : "
+                  + ("; ".join(check["presents"]) or "aucun cube attendu")
+                  + ("" if check["ok"] else " ; manque : " + "; ".join(check["manquants"]))
+                  + (f" ; déplacés sans raison : {', '.join(check['deplaces'])}" if check["deplaces"] else "") + ".")
+        if check["ok"]:
+            return {"ok": True, "moved": moved, "checks": check["presents"]}
+        if rnd < rounds:
+            ctx.think("Le résultat n'est pas complet : je reprends les cubes manquants, y compris ceux que je "
+                      "n'avais pas réussi à saisir.")
+            scene = final
+    return {"ok": False, "moved": moved, "checks": check["presents"],
+            "cause": "après contrôle : " + "; ".join(check["manquants"]) + (f" ({'; '.join(failures)})" if failures else "")}
+
+
+def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tuple[dict, int, int, list[str]]:
+    """Un passage : chaque cube à ranger, le plus proche d'abord ; un cube impossible à saisir est mis de côté."""
+    cfg = ctx.cfg
+    blocked: list[list[float]] = []  # positions des cubes qu'on n'a pas réussi à saisir pendant ce passage
     moved, failures = 0, []
-    for step in range(1, 2 * n_total + 3):  # garde-fou : chaque cube a droit à un second passage
+    todo, _ = assign(scene, rules)
+    for _ in range(2 * len(todo) + 2):  # garde-fou : un cube bousculé a droit à un nouvel essai
         todo = [(c, t) for c, t in _order(todo) if all(math.dist(c["xyz"][:2], b) > 0.03 for b in blocked)]
         if not todo:
             break
+        step += 1
         cube, tray = todo[0]
         occupants = [c for c in scene["cubes"] if c is not cube and point_in_tray(c["xyz"], tray)]
         expected = len(occupants) + sum(1 for _, t in todo if t["id"] == tray["id"])
         slot = choose_slot(tray, occupants, expected)
         ctx.log("plan", f"étape {step} : {cube['id']} -> {tray['id']} en ({slot[0]:.3f}, {slot[1]:.3f})")
-        ctx.think(f"Étape {step} : je prends {describe({'color': cube['color'], 'size': cube['size']}, 'cube')} "
-                  f"(le plus proche du bras parmi les {len(todo)} restants) pour {tray['id']}"
+        ctx.think(f"Étape {step} : je prends le {name(cube)} (le plus proche du bras parmi les {len(todo)} restants) "
+                  f"pour {tray['id']}"
                   + (f", où {len(occupants)} cube(s) sont déjà posés : je vise l'emplacement libre le plus éloigné d'eux."
                      if occupants else (", qu'il partagera : je le pose dans un coin pour laisser la place aux suivants."
                                         if expected > 1 else ", au centre.")))
-        held, angle, cause = pick(ctx, cube)
+        pinned = [r for r in rules if "at" in r["cube"] and _matches(cube, r["cube"], scene["cubes"])]
+        held, angle, cause = ctx.pick(cube)
         if held is None:
             ctx.think(f"Je mets ce cube de côté ({cause}) et je passe au suivant.")
             blocked.append(cube["xyz"][:2])
@@ -213,19 +316,18 @@ def solve(ctx, goal: dict, scene: dict) -> dict:
             release = min(cfg.gripper_open, (angle or cfg.gripper_open) + RELEASE_EXTRA)
             ctx.think(f"Je le pose dans {tray['id']} et j'ouvre la pince à {release:.0f}° seulement, "
                       f"pour ne pas heurter les cubes voisins.")
-            drop(ctx, held, tray, slot, release)
+            ctx.drop(held, tray, slot, release)
+            for r in pinned:  # le cube épinglé est désormais à son emplacement de dépôt
+                r["cube"]["at"] = list(slot)
             ctx.park()
             moved += 1
         scene = ctx.observe_stable(f"après l'étape {step}")
-        todo, left = assign(scene, rules)
-        done = n_total - len(todo)
+        todo, _ = assign(scene, rules)
         ctx.think(f"Je regarde la table : {len(todo)} cube(s) encore à ranger." if todo else
                   "Je regarde la table : tous les cubes visés sont dans leur plateau.")
-        ctx.log("vérification", f"après l'étape {step} : {done}/{n_total} rangés, {len(todo)} restants")
-    if not todo:
-        return {"ok": True, "moved": moved}
-    rest = ", ".join(f"{c['id']} -> {t['id']}" for c, t in todo)
-    return {"ok": False, "moved": moved, "cause": f"cubes non rangés : {rest}" + (f" ({'; '.join(failures)})" if failures else "")}
+        ctx.log("vérification", f"après l'étape {step} : {max(n_total - len(todo), 0)}/{n_total} rangés, "
+                                f"{len(todo)} restants")
+    return scene, step, moved, failures
 
 
 # ---------------------------------------------------------------- vérification indépendante (point évalué)
@@ -233,32 +335,38 @@ def solve(ctx, goal: dict, scene: dict) -> dict:
 def evaluate(attendu: dict, initial: dict, final: dict) -> dict:
     """Le point évalué : chaque cube visé par les règles est dans son plateau à la fin, les autres n'ont pas bougé.
 
-    Les cubes ne sont pas suivis un par un : on compare, par (couleur, taille, plateau), le nombre attendu au nombre vu."""
+    Les cubes ne sont pas suivis un par un : on compare, par (couleur, taille, plateau), le nombre attendu au nombre vu.
+    Les plateaux sont ceux de la scène initiale (ils ne bougent pas)."""
+    rules = pin_sides(attendu["rules"], initial)
     try:
-        todo, left = assign(initial, attendu["rules"])
+        _, left = assign(initial, rules)
     except Ambiguity as e:
-        return {"ok": False, "ecart": f"règles inapplicables à la scène initiale : {e}"}
+        return {"ok": False, "ecart": f"règles inapplicables à la scène initiale : {e}", "manquants": [str(e)],
+                "presents": [], "deplaces": [], "sans_plateau": []}
     expected: dict[tuple, int] = {}
     targets = {}
+    still = []  # cubes qui ne doivent pas bouger
     for cube in initial["cubes"]:
-        rule = next((r for r in attendu["rules"] if _matches(cube, r["cube"], initial["cubes"])), None)
-        if rule is None:
+        rule = rule_of(cube, rules, initial["cubes"])
+        if rule is None or rule["tray"].get("color") == KEEP:
+            still.append(cube)
             continue
-        spec = dict(rule["tray"])
-        if spec.get("color") == SAME:
-            spec["color"] = cube["color"]
         try:
-            tray = select(initial["trays"], spec, "plateau")
+            tray = select(initial["trays"], target_spec(cube, rule), "plateau")
         except NotFound:
+            still.append(cube)
             continue
         key = (cube["color"], cube["size"], tray["id"])
         expected[key] = expected.get(key, 0) + 1
         targets[tray["id"]] = tray
-    missing = []
+    missing, present = [], []
     for (color, size, tray_id), n in expected.items():
         seen = sum(1 for c in final["cubes"] if c["color"] == color and c["size"] == size
                    and point_in_tray(c["xyz"], targets[tray_id]))
-        if seen < n:
-            missing.append(f"{n - seen} {size} {color} manquant(s) dans {tray_id}")
-    return {"ok": not missing, "cubes_attendus": sum(expected.values()), "manquants": missing,
-            "sans_plateau": [c["id"] for c, _ in left]}
+        (present if seen >= n else missing).append(
+            f"{n} {size} {color} dans {tray_id}" if seen >= n else f"{n - seen} {size} {color} manquant(s) dans {tray_id}")
+    moved = [c["id"] for c in still
+             if not any(c2["color"] == c["color"] and c2["size"] == c["size"]
+                        and math.dist(c2["xyz"][:2], c["xyz"][:2]) < 0.02 for c2 in final["cubes"])]
+    return {"ok": not missing, "cubes_attendus": sum(expected.values()), "manquants": missing, "presents": present,
+            "deplaces": moved, "sans_plateau": [c["id"] for c, _ in left]}

@@ -11,40 +11,60 @@ import cv2
 from .api import APIError, RobotAPI
 from .calibration import Calibration
 from . import challenges
-from .challenges import tri
+from .challenges import autonomie, manipulation, tri
 from .challenges.manipulation import Ambiguity, describe_scene, select
 from .config import Config
 from .perception import annotate, decode, detect, held_fraction, point_in_tray
 from .robot import Robot
 from .scenarios import SCENARIOS
+from .session import Session
 
 
 class Context:
-    def __init__(self, cfg: Config, run_dir: Path, on_event=None):
+    def __init__(self, cfg: Config, run_dir: Path, on_event=None, session: Session | None = None):
         self.cfg = cfg
         self.on_event = on_event  # diffusion en direct du journal (interface)
+        self.session = session or Session()  # règles annoncées, question en attente
         self.dir = run_dir
         run_dir.mkdir(parents=True, exist_ok=True)
-        self.api = RobotAPI(cfg.api_url, log_path=run_dir / "api.jsonl")
-        self.robot = Robot(self.api, log=lambda m: self.log("robot", m))
-        self.calib = Calibration.load(cfg.calibration_file)
-        if self.calib is None:
-            raise RuntimeError(f"pas de calibration ({cfg.calibration_file}) : lancer d'abord `python -m clawbot calibrate`")
         self.events: list[dict] = []
         self.n_obs = 0
         self.oreus = None
         if cfg.oreus_api_key:  # même client HTTP que la sandbox : appels journalisés dans api.jsonl, retries sur 5xx
             self.oreus = RobotAPI(cfg.oreus_url, log_path=run_dir / "api.jsonl", timeout=60.0, retries=1, net_patience=0)
             self.oreus.http.headers["Authorization"] = f"Bearer {cfg.oreus_api_key}"
+        self._connect()
+
+    def _connect(self) -> None:
+        """Le bras et ses caméras (remplacés par une scène simulée dans dryrun.py)."""
+        self.api = RobotAPI(self.cfg.api_url, log_path=self.dir / "api.jsonl")
+        self.robot = Robot(self.api, log=lambda m: self.log("robot", m))
+        self.calib = Calibration.load(self.cfg.calibration_file)
+        if self.calib is None:
+            raise RuntimeError(f"pas de calibration ({self.cfg.calibration_file}) : lancer d'abord `python -m clawbot calibrate`")
 
     def understand(self, consigne: str) -> dict:
-        """Consigne -> objectif : agent Oreus si configuré (réponse validée), sinon analyse par règles."""
+        """Consigne -> objectif : agent Oreus si configuré (réponse validée), sinon analyse par règles.
+
+        Si l'agent avait posé une question, le message est d'abord lu comme sa réponse : il complète la consigne en
+        attente (l'agent Oreus reçoit l'échange entier)."""
+        pending, self.session.pending = self.session.pending, None
+        messages = [{"role": "user", "content": consigne}]
+        if pending:
+            goal = autonomie.answer(pending, consigne)
+            if goal:
+                self.think(f"Je lis ce message comme la réponse à ma question ; je reprends la consigne en attente "
+                           f"« {pending['consigne']} » avec cette précision.")
+                return goal
+            messages = [{"role": "user", "content": pending["consigne"]},
+                        {"role": "assistant", "content": json.dumps({"question": pending["question"]}, ensure_ascii=False)},
+                        {"role": "user", "content": consigne}]
         if self.oreus:
-            self.think("Je confie la lecture de la consigne à l'agent Oreus, qui la traduit en objectif structuré.")
+            self.think("Je confie la lecture de la consigne à l'agent Oreus, qui la traduit en objectif structuré."
+                       + (" Il reçoit aussi ma question précédente et la consigne en attente." if pending else ""))
             try:
                 r = self.oreus._call("POST", "/chat/completions", {
-                    "model": self.cfg.oreus_agent, "stream": False,
-                    "messages": [{"role": "user", "content": consigne}]})
+                    "model": self.cfg.oreus_agent, "stream": False, "messages": messages})
                 text = r["choices"][0]["message"]["content"].strip()
                 answer = json.loads(text.removeprefix("```json").removeprefix("```").removesuffix("```"))
                 self.log("compréhension", f"agent Oreus : {answer}")
@@ -54,6 +74,11 @@ class Context:
             except Exception as e:  # réseau, quota, JSON invalide, valeur inconnue : on ne bloque pas le robot
                 self.log("compréhension", f"agent Oreus inutilisable ({str(e)[:200]}) : analyse par règles")
                 self.think("L'agent Oreus n'a pas donné de réponse exploitable : je lis la consigne par mots-clés.")
+        if pending:  # « par couleur » en réponse à « selon quelle règle ? » : la consigne complétée
+            try:
+                return challenges.parse(f"{pending['consigne']} {consigne}")
+            except Ambiguity:
+                pass
         return challenges.parse(consigne)
 
     def log(self, kind: str, msg: str, **extra) -> None:
@@ -68,6 +93,13 @@ class Context:
     def think(self, msg: str) -> None:
         """Raisonnement de l'agent, en clair, au moment où il décide."""
         self.log("raisonnement", msg)
+
+    # gestes du bras : passés par le contexte pour qu'une simulation (dryrun.py) puisse les remplacer
+    def pick(self, cube: dict, max_attempts: int = 3):
+        return manipulation.pick(self, cube, max_attempts)
+
+    def drop(self, cube: dict, tray: dict, xy=None, release: float | None = None) -> None:
+        manipulation.drop(self, cube, tray, xy, release)
 
     def park(self) -> None:
         self.robot.joints(**self.cfg.park_joints)
@@ -153,42 +185,57 @@ def run_scenario(cfg: Config, sid: str, seed: int | None = None, consigne: str |
 
 
 def run_mission(cfg: Config, consigne: str | None, sid: str | None = None, seed: int | None = None,
-                on_event=None) -> dict:
+                on_event=None, session: Session | None = None, ctx: Context | None = None) -> dict:
     """Une mission : charge le scénario sid s'il est donné, sinon agit sur la scène présente.
 
-    Sans consigne, se contente de charger et d'observer la scène (bouton « Charger » de l'interface).
+    Comprendre -> percevoir -> planifier/agir -> vérifier. Sans consigne, se contente de charger et d'observer la scène
+    (« Charge le scénario S3 »). Une consigne de mémoire (« Les grands cubes vont sur le plateau rouge ») ne touche pas
+    au bras. Une question posée reste en attente dans la session : le message suivant y répond.
+    ctx : contexte déjà construit (simulation, dryrun.py) ; par défaut, le bras de la sandbox.
     """
     sc = SCENARIOS.get(sid)
-    run_dir = Path(cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-{sid or 'scene'}-seed{seed}"
-    ctx = Context(cfg, run_dir, on_event)
+    run_dir = ctx.dir if ctx else Path(cfg.runs_dir) / f"{time.strftime('%Y%m%d-%H%M%S')}-{sid or 'scene'}-seed{seed}"
+    ctx = ctx or Context(cfg, run_dir, on_event, session)
     report = {"scenario": sid, "seed": seed, "consigne": consigne, "dossier": str(run_dir)}
     t0 = time.time()
     try:
         if sid:
             ctx.prepare(sid, seed)
-        ctx.think("Je replie le bras sur le côté pour qu'il ne masque pas la table à la caméra du dessus.")
-        ctx.park()
-        initial = ctx.observe_stable("scène de référence")
-        ctx.think(f"Sur la table je vois {describe_scene(initial)}.")
-        if consigne is None:
-            report.update(ok=True, scene=describe_scene(initial))
-        else:
+        goal = None
+        if consigne is not None:
             goal = ctx.understand(consigne)
             ctx.log("compréhension", f"objectif : {goal}")
             ctx.think(f"J'ai compris l'objectif : {challenges.describe_goal(goal)}.")
-            result = challenges.solve(ctx, goal, initial)
-            report["agent"] = {k: v for k, v in result.items() if k in ("ok", "cause", "moved")}
-            if sc and consigne == sc["consigne"]:
-                ctx.park()
-                final = ctx.observe("contrôle final")
-                report["verification"] = evaluate(sc["attendu"], initial, final)
-                report["ok"] = report["verification"]["ok"]
-            else:  # consigne libre : seul le contrôle de l'agent fait foi
-                report["ok"] = result["ok"]
-            if not report["ok"]:
-                report["cause"] = result.get("cause") or "la scène finale ne correspond pas au point évalué"
+        if goal and goal["action"] in autonomie.MEMORY:  # retenir / oublier / rappeler des règles : pas de bras
+            reply = autonomie.remember(goal, ctx.session)
+            ctx.think(reply)
+            report.update(ok=True, reponse=reply)
+        else:
+            ctx.think("Je replie le bras sur le côté pour qu'il ne masque pas la table à la caméra du dessus.")
+            ctx.park()
+            initial = ctx.observe_stable("scène de référence")
+            ctx.think(f"Sur la table je vois {describe_scene(initial)}.")
+            if goal is None:
+                report.update(ok=True, scene=describe_scene(initial))
+            else:
+                result = challenges.solve(ctx, goal, initial)
+                report["agent"] = {k: v for k, v in result.items() if k in ("ok", "cause", "moved", "checks")}
+                if sc and consigne == sc["consigne"]:
+                    ctx.park()
+                    final = ctx.observe("contrôle du point évalué")
+                    report["verification"] = evaluate(sc["attendu"], initial, final)
+                    report["ok"] = report["verification"]["ok"]
+                else:  # consigne libre : seul le contrôle de l'agent fait foi
+                    report["ok"] = result["ok"]
+                if not report["ok"]:
+                    report["cause"] = result.get("cause") or "la scène finale ne correspond pas au point évalué"
     except Ambiguity as e:
-        report.update(ok=False, question=str(e), cause=f"consigne ambiguë ou impossible : {e}")
+        ctx.session.pending = {"consigne": consigne, "question": str(e), "goal": getattr(e, "goal", None),
+                               "missing": getattr(e, "missing", None)}
+        asked_ok = bool(sc and consigne == sc["consigne"] and sc["attendu"].get("question_ok"))
+        report.update(ok=asked_ok, question=str(e))
+        if not asked_ok:
+            report["cause"] = f"consigne ambiguë ou impossible : {e}"
         ctx.log("question", str(e))
     except Exception as e:
         report.update(ok=False, cause=f"{type(e).__name__}: {str(e)[:200]}")

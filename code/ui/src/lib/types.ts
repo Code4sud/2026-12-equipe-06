@@ -73,4 +73,5 @@ export const EVENTS: Record<string, string> = {
   status: "État",
   failure: "Échec",
   question: "Question",
+  queue: "File d'attente",
 };

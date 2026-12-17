@@ -67,7 +67,7 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [], di
 
   function submit() {
     const text = draft.trim();
-    if (!text || busy || !online) return;
+    if (!text || !online) return; // while the agent works, new orders are queued by the server
     onSend(text);
     setDraft("");
   }
@@ -150,7 +150,9 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [], di
                     ? "Je vous écoute…"
                     : transcribing
                       ? "Transcription en cours…"
-                      : "Donnez un ordre au bras…"
+                      : busy
+                        ? "L'agent travaille : un nouvel ordre attendra son tour…"
+                        : "Donnez un ordre au bras…"
               }
               disabled={!online}
               aria-label="Consigne pour l'agent"
@@ -198,7 +200,7 @@ export function ChatPanel({ messages, busy, online, onSend, suggestions = [], di
             <button
               className="send"
               onClick={submit}
-              disabled={!draft.trim() || busy || !online}
+              disabled={!draft.trim() || !online}
               aria-label="Envoyer"
               title="Envoyer"
             >

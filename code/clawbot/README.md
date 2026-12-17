@@ -1,7 +1,9 @@
-# ClawBot — défis 1 « Manipulation » et 2 « Compréhension »
+# ClawBot — défis 1 « Manipulation », 2 « Compréhension » et 4 « Autonomie agentique »
 
 Agent qui pilote le bras SO-101 de la sandbox IQ.Robotics par son API HTTP (uniquement les endpoints de la spec
-OpenAPI) et résout les scénarios S1 et S2 (pick & place) puis S3 et S4 (tri multi-objets) en suivant le plan du PDF : **comprendre → percevoir → planifier → agir → vérifier**.
+OpenAPI) et résout les scénarios S1 et S2 (pick & place), S3 et S4 (tri multi-objets), S7 (règle et exception), S8 et
+S9 (rangement autonome, règles annoncées, question avant d'agir) en suivant le plan du PDF : **comprendre → percevoir →
+planifier → agir → vérifier**. Le défi 3 (relations spatiales entre cubes, S5 et S6) n'est pas traité.
 
 ## Installation
 
@@ -41,6 +43,9 @@ python -m clawbot run S3 --consigne "Trie les boîtes par couleur."
 python -m clawbot run-all --seeds 1 2 3     # tous les scénarios (S1 à S4), bilan dans runs/bilan.md
 python -m clawbot run-all --scenarios S3 S4 --seeds 1 2
 python -m clawbot serve                     # interface ClawBot sur http://127.0.0.1:8100
+python -m clawbot serve --dry-run           # interface en simulation : la sandbox n'est jamais appelée
+python -m clawbot dry-run "Les grands cubes vont sur le plateau rouge." "Range la zone de travail et vérifie le résultat."
+python -m clawbot dry-run --bench 30 --no-oreus   # justesse de l'agent sur des scènes tirées au hasard
 python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests hors ligne
 ```
 
@@ -59,18 +64,29 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
 - **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
   pourquoi ce cube et ce plateau, comment il saisit, ce que montre la caméra de pince, le contrôle final)
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
+- si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ; **le message suivant est lu comme la
+  réponse** et complète la consigne en attente (« Laisse-le en place », « Mets-les sur le plateau jaune ») ;
+- **plusieurs ordres d'affilée** : on peut écrire pendant que l'agent travaille. Une mission du bras arrivée pendant
+  une autre attend son tour dans une file (« Le bras est occupé : mission en file d'attente, 1 mission(s) avant
+  celle-ci »), dans l'ordre d'envoi ; une commande qui ne touche pas au bras (caméras, règles, question) s'exécute
+  tout de suite ;
+- **règles annoncées** : « Les grands cubes vont sur le plateau rouge », « Oublie les règles », « Quelles sont les
+  règles ? » sont retenues ou rappelées tout de suite, sans bouger le bras ; « Range la zone de travail » les applique ;
 - **dictation**: the microphone button in the input field records the instruction spoken aloud; a second click
   stops recording (Escape cancels it) and the text recognized by Qwen3-ASR-1.7B is inserted in the field, to be
   reviewed and edited before sending (see "Dictation" below);
-- si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ;
 - caméras du dessus, de la pince et de profondeur en direct ; état du bras dans le panneau de statistiques.
 
 Contrat (`clawbot/server.py`) : `POST /run` renvoie un flux NDJSON, une ligne
 `{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` (avec `ui: {cameras, show}`
 pour une commande d'affichage) ; `GET /robot-state`, `GET /camera/{top|gripper}` et `GET /depth-preview` relaient la
 sandbox (pas d'en-têtes CORS). **Les relais sont partagés** : chaque ressource est lue au plus une fois par seconde
-par le serveur et la même copie est servie à tous les clients connectés, quel que soit leur nombre. Une seule mission
-à la fois (409 sinon).
+par le serveur et la même copie est servie à tous les clients connectés, quel que soit leur nombre. Les missions du
+bras passent une par une par une file (ligne `{"event": "queue"}` dans le flux tant qu'elles attendent) ; `GET /health`
+donne `busy` et `queue`. La mémoire de conversation (règles, question en attente) est commune à tous les clients : un
+seul bras, une seule scène.
+`serve --dry-run` joue les missions sur une scène simulée (vue de dessus dessinée, pas de caméra de pince ni de
+profondeur) : pour essayer l'interface, la file et le dialogue sans occuper le bras.
 Le raisonnement est aussi écrit dans `journal.jsonl` (catégorie `raisonnement`) et dans la console en ligne de commande.
 
 En développement : `cd ui; npm run dev` (Vite relaie vers le serveur sur le port 8100).
@@ -126,8 +142,8 @@ docker compose cp clawbot:/data/runs ./runs           # récupérer les rapports
 git pull && docker compose up -d --build                # mise à jour
 ```
 
-Une seule mission à la fois : ne pas lancer de `run` en ligne de commande pendant qu'une mission tourne depuis
-l'interface (les deux piloteraient le même bras).
+La file de missions est celle du serveur : ne pas lancer de `run` en ligne de commande pendant qu'une mission tourne
+depuis l'interface (les deux piloteraient le même bras).
 
 Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
 - `api.jsonl` : chaque appel à l'API (requête, réponse, durée, tentative) ;
@@ -181,7 +197,25 @@ Chaque exécution écrit dans `runs/<date>-<scénario>-seed<n>/` :
   (11 cm) qui recevra plusieurs cubes est rempli par les coins, l'emplacement choisi étant le plus éloigné des cubes
   déjà posés. La pince ne s'ouvre au lâcher que de 15° au-delà de l'angle de prise, pour ne pas bousculer les
   voisins. Après chaque dépôt, nouvelle perception et nouveau calcul de ce qui reste à ranger : un cube bousculé est
-  repris. Un cube impossible à saisir est mis de côté, les autres sont rangés quand même.
+  repris. Un cube impossible à saisir est mis de côté, les autres sont rangés quand même. « Le bleu le plus à droite »
+  se lit une fois, sur la scène de départ, puis ce cube est suivi par sa position (sinon, une fois des cubes déplacés,
+  « le plus à droite » désignerait un autre cube). **Plan annoncé** avant d'agir (liste ordonnée des déplacements),
+  **contrôle final** règle par règle sur l'image du dessus, et **second passage** si ce contrôle échoue.
+- **Autonomie** (`challenges/autonomie.py`, `session.py`) : « range la zone de travail » applique, dans l'ordre, les
+  règles de la consigne, les règles annoncées dans la conversation (la plus récente d'abord), puis « chaque cube sur
+  le plateau de sa couleur ». **Avant d'agir**, l'agent vérifie que c'est applicable à la scène vue : un cube sans
+  plateau possible est une ambiguïté, il demande où le mettre (ou s'il faut le laisser) et attend la réponse. S8 et S9
+  : notre lecture, faute de règles données par le PDF, est « par couleur » ; poser la question quand la scène est
+  ambiguë compte comme une réussite (`question_ok`).
+- **Simulation** (`dryrun.py`) : le vrai code de l'agent (compréhension, règles, questions, plan, exécution, contrôles)
+  tourne sur une scène simulée ; seuls les gestes sont remplacés (saisie ratée 15 % du temps, dépôt à ~1 cm près, 10 %
+  de chances de bousculer un voisin). Un arbitre indépendant de l'agent vérifie chaque cube par son identité. Bilan
+  (`dry-run --bench 30 --no-oreus`, 6 cas : S3, rangement, règle annoncée + S8, exception S7, S9 avec « laisse-le »,
+  cube sans plateau + destination) : **180/180** ; avec des aléas doublés 177/180 et triplés 158/180, **jamais de
+  succès annoncé à tort** (chaque échec est reconnu, cause donnée : cube impossible à saisir 3 fois). Avec l'agent
+  Oreus pour la compréhension : 48/48 (8 scènes par cas). Sur les 31 scènes enregistrées lors des vrais essais :
+  31/31 rangées, question posée dans les 22 où un cube n'avait pas de plateau de sa couleur. Limite : la perception
+  est parfaite en simulation (c'est le raisonnement qui est testé ici, pas la vision ni les gestes).
 - **Ajouter un défi** : un module dans `challenges/` avec `parse`, `from_llm`, `describe_goal` et `solve`, enregistré
   dans `challenges/__init__.py` (`ACTIONS`), et ses scénarios dans `scenarios.py`.
 

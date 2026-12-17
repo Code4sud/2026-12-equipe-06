@@ -3,15 +3,17 @@ solve(ctx, objectif, scène). L'objectif porte son action ; c'est elle qui dési
 
 Ajouter un défi : écrire son module, puis l'enregistrer dans CHALLENGES et ACTIONS.
 """
-from . import manipulation, tri
+from . import autonomie, manipulation, tri
 
-CHALLENGES = {"manipulation": manipulation, "tri": tri}
-ACTIONS = {"place": manipulation, "take": manipulation, "sort": tri}
+CHALLENGES = {"manipulation": manipulation, "tri": tri, "autonomie": autonomie}
+ACTIONS = {"place": manipulation, "take": manipulation, "sort": tri,
+           "tidy": autonomie, "announce": autonomie, "forget": autonomie, "rules": autonomie}
 
 
 def parse(consigne: str) -> dict:
-    """Analyse par règles : le tri reconnaît les consignes au pluriel, le reste relève de la manipulation."""
-    return tri.parse(consigne) or manipulation.parse(consigne)
+    """Analyse par règles : rangement et mémoire des règles d'abord, puis le tri (consignes au pluriel), puis la
+    manipulation d'un cube."""
+    return autonomie.parse(consigne) or tri.parse(consigne) or manipulation.parse(consigne)
 
 
 def from_llm(answer: dict) -> dict:

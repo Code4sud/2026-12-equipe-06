@@ -47,7 +47,9 @@ export default function App() {
   const [robotUrl, setRobotUrl] = useState(() => localStorage.getItem(URL_KEY) ?? "");
   const [inputUrl, setInputUrl] = useState(robotUrl);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [busy, setBusy] = useState(false);
+  // missions sent and not finished yet: the operator may keep sending, the server queues the arm's work
+  const [active, setActive] = useState(0);
+  const busy = active > 0;
   const [online, setOnline] = useState(false);
   const [robot, setRobot] = useState<RobotState | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
@@ -161,7 +163,7 @@ export default function App() {
    * result. The agent message is created at once and grows with each step.
    */
   const stream = useCallback(async (path: string, body: object) => {
-    setBusy(true);
+    setActive((n) => n + 1);
     const id = nextMessageId++;
     const patch = (fn: (m: ChatMessage) => ChatMessage) =>
       setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m)));
@@ -209,7 +211,7 @@ export default function App() {
     } catch (err) {
       patch((m) => ({ ...m, live: false, kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
     } finally {
-      setBusy(false);
+      setActive((n) => n - 1);
     }
   }, []);
 

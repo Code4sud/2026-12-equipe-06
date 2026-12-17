@@ -1,9 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
-import { tokenRecap } from "../lib/telemetry";
+import {
+  caretOnFirstLine,
+  caretOnLastLine,
+  historyDown,
+  historyUp,
+  IDLE_NAV,
+  loadHistory,
+  pushHistory,
+  saveHistory,
+  type HistoryNav,
+} from "../lib/history";
 import { EVENTS, type ChatMessage, type PlanStep } from "../lib/types";
 import { DICTATION_UI_ENABLED, dictationSupported, useDictation } from "../lib/useDictation";
+import { ResponseMetaBar } from "./ResponseMeta";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
@@ -33,6 +44,35 @@ export function ChatPanel({
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // instructions already sent, recalled with ↑ / ↓ like a terminal (lib/history.ts)
+  const [history, setHistory] = useState<string[]>(() => loadHistory());
+  const navRef = useRef<HistoryNav>(IDLE_NAV);
+
+  // a recalled command is edited in place: the caret goes to its end, the next ↑ / ↓ continue from there
+  const recall = useCallback((text: string) => {
+    setDraft(text);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) el.setSelectionRange(el.value.length, el.value.length);
+    });
+  }, []);
+
+  /** ↑ / ↓ in the input: true when the key went to the history (its default caret move is then cancelled). */
+  function browseHistory(e: ReactKeyboardEvent<HTMLTextAreaElement>): boolean {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
+    // Shift (selection), Alt, Ctrl and Cmd keep their usual text meaning; an IME composition owns the arrows
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return false;
+    const el = e.currentTarget;
+    const { value, selectionStart: start, selectionEnd: end } = el;
+    const move =
+      e.key === "ArrowUp"
+        ? caretOnFirstLine(value, start, end) && historyUp(history, navRef.current, value)
+        : caretOnLastLine(value, start, end) && historyDown(history, navRef.current);
+    if (!move) return false;
+    navRef.current = move.nav;
+    recall(move.text);
+    return true;
+  }
 
   // dictated text is appended to the draft, never sent directly: the operator reviews and edits it first
   const insertTranscript = useCallback((text: string) => {
@@ -78,6 +118,12 @@ export function ChatPanel({
     if (!text || !online) return; // while the agent works, new orders are queued by the server
     onSend(text);
     setDraft("");
+    navRef.current = IDLE_NAV;
+    setHistory((h) => {
+      const next = pushHistory(h, text);
+      saveHistory(next);
+      return next;
+    });
   }
 
   return (
@@ -100,6 +146,7 @@ export function ChatPanel({
                     className="suggestion"
                     onClick={() => {
                       setDraft(s);
+                      navRef.current = IDLE_NAV;
                       inputRef.current?.focus();
                     }}
                   >
@@ -148,10 +195,16 @@ export function ChatPanel({
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
+                // typing leaves the history: the edited text becomes the draft that ↓ will bring back
+                navRef.current = IDLE_NAV;
                 clearDictationError();
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (browseHistory(e)) {
+                  e.preventDefault();
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   submit();
                 }
@@ -291,7 +344,7 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
   const textClass = message.kind ? `msg__text msg__text--${message.kind}` : "msg__text";
 
   return (
-    <div className="msg" title={tokenRecap(log)}>
+    <div className="msg msg--agent">
       <div className="msg__agent">
         <Logo size={24} />
         <div className="msg__body">
@@ -349,6 +402,8 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
               )}
             </div>
           )}
+
+          {!message.live && <ResponseMetaBar log={log} at={message.at} />}
         </div>
       </div>
     </div>

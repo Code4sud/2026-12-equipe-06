@@ -297,7 +297,7 @@ export default function App() {
       const finalStatus = isExecStatus(final.status) ? final.status : undefined;
       if (finalStatus === "cancelled") {
         // stopped on request: neither a success nor a failure, the plan keeps what was done and what was not
-        patch((m) => ({ ...m, live: false, choices: undefined, status: "cancelled", kind: "stopped",
+        patch((m) => ({ ...m, live: false, at: Date.now(), choices: undefined, status: "cancelled", kind: "stopped",
           text: final.verification ?? "Commande arrêtée à votre demande." }));
         return;
       }
@@ -307,6 +307,7 @@ export default function App() {
         ...m,
         live: false,
         status: finalStatus ? nextStatus(m.status, finalStatus) : m.status,
+        at: Date.now(),
         choices: final.question ? final.choices : undefined,
         kind: final.error ? "bad" : final.question ? "ask" : shown ? (shown.ok ? "ok" : "bad") : final.ok ? "ok" : "bad",
         text:
@@ -317,7 +318,7 @@ export default function App() {
           (final.ok ? "Mission terminée." : "Mission interrompue."),
       }));
     } catch (err) {
-      patch((m) => ({ ...m, live: false, kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
+      patch((m) => ({ ...m, live: false, at: Date.now(), kind: "bad", text: `Serveur d'agent inaccessible : ${String(err)}` }));
     } finally {
       setActive((n) => n - 1);
     }

@@ -82,6 +82,8 @@ export interface ChatMessage {
   status?: ExecStatus;
   /** the stop request could not reach the server: the command may still be running */
   stopError?: string;
+  /** agent message: when its final answer reached the browser (ms since epoch), shown on hover */
+  at?: number;
 }
 
 /** One line of the NDJSON stream sent by POST /run. */

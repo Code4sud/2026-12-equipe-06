@@ -104,7 +104,7 @@ def test_transcribe_sends_audio_url_with_model_key():
     assert url == "https://oreus.invalid/api/v1/external/inference/chat/completions"
     assert kw["headers"] == {"Authorization": "Bearer sk-test-model-key"}
     body = kw["json"]
-    assert body["model"] == "Qwen3-ASR-1.7B" and body["stream"] is False
+    assert body["model"] == "qwen3-asr" and body["stream"] is False
     part, = body["messages"][0]["content"]
     assert part["type"] == "audio_url"
     prefix = "data:audio/wav;base64,"

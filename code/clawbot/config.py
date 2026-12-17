@@ -33,7 +33,7 @@ class Config:
     # chat dictation (clawbot/transcription.py): Qwen3-ASR-1.7B through a Oreus *model* API key, distinct from the
     # agent key above (an agent key cannot call a model). Without a key the microphone button stays hidden.
     oreus_asr_api_key: str = ""
-    oreus_asr_model: str = "Qwen3-ASR-1.7B"
+    oreus_asr_model: str = "qwen3-asr"
     oreus_asr_input: str = "audio_url"   # "audio_url" (base64 data URL) or "file" (POST /files then file_id)
     oreus_asr_timeout: float = 60.0
 

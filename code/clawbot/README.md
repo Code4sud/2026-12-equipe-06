@@ -102,7 +102,7 @@ server. The recognized text is inserted in the input field for review, never sen
 - **Key**: an Oreus *model* API key (Modèles > APIs > Créer une clé, tick Qwen3-ASR-1.7B), in `IQ_OREUS_ASR_KEY` or
   `oreus_asr_api_key` in `config.json`. The instruction-understanding agent key does not work here: an agent key
   gives no access to a model. Without a key, `/health` returns `transcription: false` and the microphone is hidden.
-- **Model**: `IQ_OREUS_ASR_MODEL` (default `Qwen3-ASR-1.7B`); check the exact id with `GET /models` and the key.
+- **Model**: `IQ_OREUS_ASR_MODEL` (default `qwen3-asr`, the id Oreus returns for Qwen3-ASR-1.7B); check the exact id with `GET /models` and the key.
 - **Audio attachment**: `IQ_OREUS_ASR_INPUT=audio_url` (default: the WAV as a base64 data URL in an `audio_url`
   part, the format vLLM documents for Qwen3-ASR; Oreus forwards model-key requests untouched to the provider) or
   `file` (`POST /files`, then a `file` part with its `file_id`, the flow of the Oreus "Files" guide).

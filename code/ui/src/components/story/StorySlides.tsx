@@ -10,12 +10,38 @@ import {
   HOW_STEPS,
   PROBLEM_INSTRUCTION,
   PROGRAMMED_STEPS,
-  SCHOOLS,
   STORY_REPLAY_HINT,
-  TEAM,
   type HowIcon,
   type StorySlide as Slide,
 } from "../../lib/storyContent";
+import {
+  fullName,
+  HACKATHON_SITE,
+  memberInitials,
+  memberLinks,
+  ORGANISATION_GROUPS,
+  SCHOOLS,
+  TEAM_MEMBERS,
+  type Organisation,
+  type SocialKind,
+  type TeamMember,
+} from "../../lib/storyCredits";
+
+/**
+ * Logos and team photos are picked up by file name (storyCredits.ts explains where): a missing file is not an
+ * error, the organisation's name is then set in type and the member gets their initials.
+ */
+function byFileName(files: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [path, url] of Object.entries(files)) out[path.replace(/^.*\/|\.[^.]+$/g, "")] = url;
+  return out;
+}
+const LOGOS = byFileName(
+  import.meta.glob<string>("../../assets/story/logos/*.{svg,png,webp}", { eager: true, import: "default" }),
+);
+const PHOTOS = byFileName(
+  import.meta.glob<string>("../../assets/story/team/*.{webp,jpg,jpeg,png}", { eager: true, import: "default" }),
+);
 
 /**
  * Rendering of one slide: the shared text block, then the visual of that slide. All the motion is CSS (story.css):
@@ -237,6 +263,7 @@ function AmbitionVisual() {
 }
 
 function HackathonVisual() {
+  const [organisers, ...others] = ORGANISATION_GROUPS;
   return (
     <div className="hack">
       <Reveal i={3} className="hack__days">
@@ -260,54 +287,127 @@ function HackathonVisual() {
           <Icon name="pin" />
           {HACKATHON.place}
         </Reveal>
-        <Reveal as="li" i={6}>
-          <Icon name="calendar" />
-          {HACKATHON.dates}
-        </Reveal>
-        <Reveal as="li" i={7}>
-          <Icon name="team" />
-          {HACKATHON.team}
-        </Reveal>
       </ul>
-      <Reveal i={8}>
-        <p className="hack__orgs">{HACKATHON.organizers}</p>
+      <Reveal i={6} className="orgs">
+        <OrgGroup group={organisers} lead />
+        <div className="orgs__row">
+          {others.map((g) => (
+            <OrgGroup key={g.id} group={g} />
+          ))}
+        </div>
+      </Reveal>
+      <Reveal i={7}>
+        <a className="hack__link" href={HACKATHON_SITE.href} target="_blank" rel="noopener noreferrer">
+          {HACKATHON_SITE.label}
+          <Icon name="external" />
+          <span className="sr-only"> (nouvel onglet)</span>
+        </a>
       </Reveal>
     </div>
   );
 }
 
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter((w) => /^[A-ZÀ-Ý]/.test(w))
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2);
+/** one role of the hackathon (organisers, support, challenge), its label then its logos */
+function OrgGroup({ group, lead = false }: { group: (typeof ORGANISATION_GROUPS)[number]; lead?: boolean }) {
+  return (
+    <section className={`orgs__group ${lead ? "orgs__group--lead" : ""}`} aria-label={group.label}>
+      <p className="orgs__label">{group.label}</p>
+      <ul className="orgs__logos">
+        {group.members.map((o) => (
+          <li key={o.id}>
+            <LogoTile org={o} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * An organisation's official logo, untouched, on a light tile in both themes so its own colours always read; the
+ * name in type while the file is missing. Its role is given to screen readers and as a tooltip.
+ */
+function LogoTile({ org }: { org: Organisation }) {
+  const src = LOGOS[org.id];
+  return (
+    <span className={`logotile ${src ? "" : "logotile--text"}`} title={`${org.name} · ${org.role}`}>
+      {src ? <img src={src} alt={org.name} decoding="async" draggable={false} data-mono={org.whiteMonoLogo ? "white" : undefined} /> : <span className="logotile__name">{org.name}</span>}
+      <span className="sr-only">{`, ${org.role}`}</span>
+    </span>
+  );
 }
 
 function TeamVisual() {
   return (
     <div className="team">
       <ul className="team__grid">
-        {TEAM.map((name, i) => (
-          <Reveal as="li" key={name} i={2 + i} className="member">
-            <span className="member__mono" aria-hidden="true">
-              {initials(name)}
-            </span>
-            <span className="member__name">{name}</span>
+        {TEAM_MEMBERS.map((m, i) => (
+          <Reveal as="li" key={m.id} i={2 + i} className="member">
+            <MemberCard member={m} />
           </Reveal>
         ))}
       </ul>
       <Reveal i={7} className="team__schools">
-        <span className="team__from">Étudiants issus de</span>
-        {SCHOOLS.map((s) => (
-          <span key={s} className="chip">
-            <Icon name="school" />
-            {s}
-          </span>
-        ))}
+        <p className="orgs__label">Étudiants issus de</p>
+        <ul className="orgs__logos">
+          {SCHOOLS.map((s) => (
+            <li key={s.id}>
+              <LogoTile org={s} />
+            </li>
+          ))}
+        </ul>
       </Reveal>
     </div>
+  );
+}
+
+function MemberCard({ member }: { member: TeamMember }) {
+  const photo = PHOTOS[member.id];
+  const links = memberLinks(member);
+  return (
+    <>
+      {photo ? (
+        <img className="member__photo" src={photo} alt="" width={64} height={64} decoding="async" draggable={false} />
+      ) : (
+        <span className="member__mono" aria-hidden="true">
+          {memberInitials(member)}
+        </span>
+      )}
+      <span className="member__id">
+        <span className="member__name">
+          <span>{member.firstName}</span> <span>{member.lastName}</span>
+        </span>
+        {links.length > 0 && (
+          <span className="member__links">
+            {links.map((l) => (
+              <a key={l.kind} className="social" href={l.href} target="_blank" rel="noopener noreferrer" aria-label={`${l.label} (nouvel onglet)`} title={l.label}>
+                <SocialIcon kind={l.kind} />
+              </a>
+            ))}
+          </span>
+        )}
+      </span>
+      {links.length === 0 && <span className="sr-only">{`${fullName(member)} : profils à venir`}</span>}
+    </>
+  );
+}
+
+/** the networks' own marks, filled with the current colour so they follow the theme */
+function SocialIcon({ kind }: { kind: SocialKind }) {
+  return (
+    <svg className="social__icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      {kind === "github" ? (
+        <path
+          fill="currentColor"
+          d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+        />
+      ) : (
+        <path
+          fill="currentColor"
+          d="M13.63 0H2.37A2.37 2.37 0 0 0 0 2.37v11.26A2.37 2.37 0 0 0 2.37 16h11.26A2.37 2.37 0 0 0 16 13.63V2.37A2.37 2.37 0 0 0 13.63 0ZM4.94 13.63H2.6V6h2.34ZM3.77 4.96a1.36 1.36 0 1 1 0-2.71 1.36 1.36 0 0 1 0 2.71Zm9.86 8.67h-2.34V9.92c0-.89-.02-2.03-1.24-2.03-1.24 0-1.43.97-1.43 1.97v3.77H6.28V6h2.25v1.04h.03c.31-.59 1.08-1.21 2.22-1.21 2.37 0 2.81 1.56 2.81 3.6Z"
+        />
+      )}
+    </svg>
   );
 }
 
@@ -368,7 +468,7 @@ function OutroVisual() {
 
 /* ---------- icons: same 16px grid and 1.4 stroke as the dashboard's ---------- */
 
-type IconName = HowIcon | "alert" | "trophy" | "pin" | "calendar" | "team" | "school";
+type IconName = HowIcon | "alert" | "trophy" | "pin" | "calendar" | "external";
 
 const PATHS: Record<IconName, ReactNode> = {
   ask: <path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2H7l-3 2.5v-2.5h0.5a2 2 0 0 1-2-2Z" />,
@@ -428,17 +528,10 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M2.5 6.8h11M5.5 2v3M10.5 2v3" />
     </>
   ),
-  team: (
+  external: (
     <>
-      <circle cx="6" cy="5.5" r="2.2" />
-      <path d="M2 13.5a4 4 0 0 1 8 0" />
-      <path d="M10.5 3.5a2.2 2.2 0 0 1 0 4.2M12 9.8a4 4 0 0 1 2 3.7" />
-    </>
-  ),
-  school: (
-    <>
-      <path d="M1.5 6 8 3l6.5 3L8 9Z" />
-      <path d="M4.2 7.4v3.3c1 1 2.4 1.6 3.8 1.6s2.8-.6 3.8-1.6V7.4" />
+      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5" />
+      <path d="M11.5 9.5v2.5a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V6A1.5 1.5 0 0 1 4 4.5h2.5" />
     </>
   ),
 };

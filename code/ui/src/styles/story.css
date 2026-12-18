@@ -13,8 +13,13 @@
   --story-accent-soft: #1f6f611a;
   --story-accent-line: #1f6f6140;
   --story-warn-soft: #9a671214;
+  /* logos keep their own colours (some official files have a white background): they always sit on a white tile */
+  --story-logo-tile: #ffffff;
+  --story-logo-ink: #1d1c1a;
+  --story-logo-border: var(--border);
 }
 :root[data-theme="dark"] {
+  --story-logo-border: transparent;
   --story-accent-soft: #6ecfb91f;
   --story-accent-line: #6ecfb94d;
   --story-warn-soft: #dfa94a1a;
@@ -463,17 +468,79 @@
   font-weight: 500;
 }
 .facts .sicon { color: var(--accent); }
-.hack__orgs { margin: 0; font-size: var(--fs-caption); line-height: 1.5; color: var(--muted); }
+.facts li { min-width: 0; }
+
+/* organisations, grouped by their real role; one light tile per logo */
+.orgs {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+}
+.orgs__row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-5); }
+.orgs__group { display: grid; gap: var(--sp-2); align-content: start; }
+.orgs__label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.orgs__logos { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.logotile {
+  --logo-h: 18px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  min-width: 76px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--story-logo-border);
+  border-radius: var(--radius-m);
+  background: var(--story-logo-tile);
+  color: var(--story-logo-ink);
+}
+.orgs__group--lead .logotile { --logo-h: 26px; height: 48px; min-width: 92px; }
+.logotile img { display: block; height: var(--logo-h); width: auto; max-width: 132px; object-fit: contain; }
+/* monochrome white official marks (AMD) are shown in their black version on the light tile */
+.logotile img[data-mono="white"] { filter: brightness(0); }
+.logotile__name { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.orgs__group--lead .logotile__name { font-size: 15px; }
+
+.hack__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 42px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--story-accent-line);
+  border-radius: var(--radius-pill);
+  background: var(--story-accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.2s, border-color 0.2s, transform 0.3s var(--story-ease);
+}
+.hack__link:hover { border-color: var(--accent); transform: translateY(-1px); }
+.hack__link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.hack__link .sicon { color: currentColor; }
 
 /* ---------- slide 5: team ---------- */
 
 .team { display: grid; gap: var(--sp-4); }
 .team__grid { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .member {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-4);
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5) var(--sp-4) var(--sp-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--surface);
@@ -485,31 +552,55 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 52px;
-  height: 52px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
   border: 1px solid var(--story-accent-line);
   background: var(--story-accent-soft);
   color: var(--accent);
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.02em;
 }
+.member__photo {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--story-accent-line);
+  background: var(--story-accent-soft);
+}
+.member__id { display: grid; gap: var(--sp-2); min-width: 0; }
 .member__name { font-size: clamp(15px, 0.6vw + 11px, 19px); font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
-.team__schools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.team__from { font-size: var(--fs-caption); color: var(--muted); margin-right: var(--sp-1); }
-.chip {
+.member__name { display: grid; }
+
+.member__links { display: flex; gap: 6px; }
+.social {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  font-size: var(--fs-body);
-  font-weight: 600;
+  border-radius: 50%;
+  color: var(--muted);
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
 }
-.chip .sicon { color: var(--accent); }
+.social:hover { color: var(--accent); border-color: var(--story-accent-line); background: var(--story-accent-soft); }
+.social:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.social__icon { display: block; }
+.team__schools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+}
+.team__schools .orgs__label { margin-right: auto; }
 
 /* ---------- slide 6: how it works ---------- */
 
@@ -623,9 +714,24 @@
   .versus__steps { grid-template-columns: 1fr 1fr; }
   .facts { grid-template-columns: 1fr; }
   .hack__cal { margin-left: 0; }
+  .hack { gap: var(--sp-3); }
+  .hack__big { font-size: 68px; }
+  .hack__cal li { width: 46px; padding: 6px 0; }
+  .hack__cal span { font-size: 17px; }
+  /* the hackathon's name is the link just below: only the place stays as a fact */
+  .facts li:first-child { display: none; }
+  .orgs { gap: var(--sp-2); }
+  .orgs__row { gap: var(--sp-2) var(--sp-4); }
   .team__grid { grid-template-columns: 1fr; gap: var(--sp-2); }
-  .member { padding: var(--sp-3); }
-  .member__mono { width: 42px; height: 42px; font-size: 15px; }
+  .member { gap: var(--sp-3); padding: var(--sp-3); }
+  .member__mono,
+  .member__photo { width: 44px; height: 44px; font-size: 15px; }
+  .member__id { grid-template-columns: 1fr auto; align-items: center; }
+  .member__name { display: block; }
+
+  .orgs { padding: var(--sp-3); }
+  .logotile { height: 36px; min-width: 64px; --logo-h: 16px; }
+  .orgs__group--lead .logotile { height: 40px; min-width: 76px; --logo-h: 18px; }
   .how__steps { grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
   .step { padding: var(--sp-3); }
   .step__text { display: none; }

@@ -11,7 +11,8 @@ import {
   STORY_END_EVENT,
   type StoryNav,
 } from "../src/lib/story.ts";
-import { HOW_STEPS, STORY_SLIDES, TEAM } from "../src/lib/storyContent.ts";
+import { HOW_STEPS, STORY_SLIDES } from "../src/lib/storyContent.ts";
+import { TEAM_MEMBERS, fullName } from "../src/lib/storyCredits.ts";
 
 test("the story starts on the first slide", () => {
   assert.deepEqual(startStory(7), { index: 0, total: 7 });
@@ -67,6 +68,6 @@ for (const reason of ["completed", "skipped", "closed"] as const) {
 test("content: seven slides, the real team, the six steps of the loop", () => {
   assert.equal(STORY_SLIDES.length, 7);
   assert.equal(new Set(STORY_SLIDES.map((s) => s.id)).size, STORY_SLIDES.length, "one visual per slide");
-  assert.deepEqual(TEAM, ["Nicolas Audibert", "Maxime Coustabeau", "Imane El Halimi", "Jules Liegeois"]);
+  assert.deepEqual(TEAM_MEMBERS.map(fullName), ["Nicolas Audibert", "Maxime Coustabeau", "Imane El Halimi", "Jules Liegeois"]);
   assert.equal(HOW_STEPS.length, 6);
 });

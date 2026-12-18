@@ -1,7 +1,8 @@
 /**
  * Text of the ClawBot story presentation, kept apart from its navigation (lib/story.ts) and its rendering
  * (components/story/). Every fact comes from the project itself (projet.json, README, scenarios): nothing invented,
- * no role, portrait or biography attributed to anyone.
+ * no role, portrait or biography attributed to anyone. Organisations, schools and team profiles live in
+ * storyCredits.ts.
  */
 
 export type StoryVisual = "hook" | "problem" | "ambition" | "hackathon" | "team" | "how" | "outro";
@@ -72,12 +73,7 @@ export const HACKATHON = {
   team: "Équipe 06",
   place: "L'Épopée, Marseille",
   dates: "16 – 18 décembre 2026",
-  organizers: "Organisé par Code4Sud, Oreus et HPE, avec AMD et le soutien de Bpifrance.",
 };
-
-/** slide 5: team members and schools as listed in projet.json, in that order */
-export const TEAM = ["Nicolas Audibert", "Maxime Coustabeau", "Imane El Halimi", "Jules Liegeois"];
-export const SCHOOLS = ["Epitech", "Simplon Sud"];
 
 /** slide 6: the agent's loop, without architecture details */
 export type HowIcon = "ask" | "understand" | "observe" | "plan" | "act" | "verify";

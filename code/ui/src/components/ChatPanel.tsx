@@ -23,6 +23,8 @@ interface ChatPanelProps {
   messages: ChatMessage[];
   busy: boolean;
   online: boolean;
+  /** the sandbox link is being checked (new address, first poll): the composer waits for the answer */
+  checking?: boolean;
   onSend: (text: string) => void;
   /** answer to selection cards: the message they belong to and the real identifiers chosen */
   onSelect: (messageId: number, ids: string[]) => void;
@@ -35,6 +37,8 @@ interface ChatPanelProps {
   /** a stop was asked for and is not confirmed yet */
   stopping?: boolean;
   onStop?: () => void;
+  /** answer on a confirmation card (new sandbox address asked from ClawBot) */
+  onConfirm?: (messageId: number, decision: "confirm" | "cancel") => void;
 }
 
 function formatElapsed(seconds: number): string {
@@ -47,6 +51,7 @@ export function ChatPanel({
   messages,
   busy,
   online,
+  checking = false,
   onSend,
   onSelect,
   suggestions = [],
@@ -54,6 +59,7 @@ export function ChatPanel({
   stoppable = false,
   stopping = false,
   onStop,
+  onConfirm,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -129,7 +135,9 @@ export function ChatPanel({
 
   function submit() {
     const text = draft.trim();
-    if (!text || !online) return; // while the agent works, new orders are queued by the server
+    // while the agent works, new orders are queued by the server; offline, ClawBot still answers interface requests
+    // (sandbox status or address, theme, documentation…) and launches no mission
+    if (!text || checking) return;
     onSend(text);
     setDraft("");
     navRef.current = IDLE_NAV;
@@ -182,8 +190,9 @@ export function ChatPanel({
                 key={m.id}
                 message={m}
                 // only the latest question can still be answered
-                onChoose={m === messages[messages.length - 1] && online ? onSend : undefined}
+                onChoose={m === messages[messages.length - 1] ? onSend : undefined}
                 onSelect={m === messages[messages.length - 1] && online ? (ids) => onSelect(m.id, ids) : undefined}
+                onConfirm={onConfirm ? (decision) => onConfirm(m.id, decision) : undefined}
               />
             ),
           )}
@@ -224,9 +233,12 @@ export function ChatPanel({
                   submit();
                 }
               }}
+              disabled={checking}
               placeholder={
-                !online
-                  ? "Hors ligne : vérifiez l'adresse de la sandbox dans les paramètres…"
+                checking
+                  ? "Vérification de la sandbox…"
+                  : !online
+                  ? "Hors ligne : demandez à ClawBot de vérifier ou de changer l'adresse de la sandbox…"
                   : recording
                     ? "Je vous écoute…"
                     : transcribing
@@ -235,7 +247,6 @@ export function ChatPanel({
                         ? "L'agent travaille : un nouvel ordre attendra son tour…"
                         : "Demandez à ClawBot…"
               }
-              disabled={!online}
               aria-label="Consigne pour l'agent"
             />
             {showMic && (
@@ -296,7 +307,7 @@ export function ChatPanel({
             <button
               className="send"
               onClick={submit}
-              disabled={!draft.trim() || !online}
+              disabled={!draft.trim() || checking}
               aria-label="Envoyer"
               title="Envoyer"
             >
@@ -332,10 +343,12 @@ function AgentMessage({
   message,
   onChoose,
   onSelect,
+  onConfirm,
 }: {
   message: ChatMessage;
   onChoose?: (text: string) => void;
   onSelect?: (ids: string[]) => void;
+  onConfirm?: (decision: "confirm" | "cancel") => void;
 }) {
   const [open, setOpen] = useState(false);
   const log = message.log ?? [];
@@ -405,6 +418,8 @@ function AgentMessage({
             </p>
           )}
 
+          {message.confirm && <ConfirmCard confirm={message.confirm} onAnswer={onConfirm} />}
+
           {message.options && message.options.length > 0 ? (
             <ChoicePicker
               options={message.options}
@@ -447,6 +462,44 @@ function AgentMessage({
           {!message.live && <ResponseMetaBar log={log} at={message.at} />}
         </div>
       </div>
+    </div>
+  );
+}
+
+const CONFIRM_DONE: Record<string, string> = {
+  sending: "Réponse envoyée…",
+  confirmed: "Adresse appliquée",
+  cancelled: "Changement annulé",
+  failed: "Non appliquée",
+};
+
+/** Explicit confirmation of a sensitive interface action: the validated sandbox address, then apply or cancel. */
+function ConfirmCard({
+  confirm,
+  onAnswer,
+}: {
+  confirm: NonNullable<ChatMessage["confirm"]>;
+  onAnswer?: (decision: "confirm" | "cancel") => void;
+}) {
+  const pending = confirm.state === "pending" && Boolean(onAnswer);
+  return (
+    <div className="confirm" role="group" aria-label="Confirmer la nouvelle adresse de la sandbox">
+      <span className="confirm__label">Nouvelle adresse de la sandbox</span>
+      <code className="confirm__url">{confirm.url}</code>
+      {pending ? (
+        <div className="confirm__actions">
+          <button type="button" className="btn btn--primary" onClick={() => onAnswer?.("confirm")}>
+            Appliquer cette adresse
+          </button>
+          <button type="button" className="btn" onClick={() => onAnswer?.("cancel")}>
+            Annuler
+          </button>
+        </div>
+      ) : (
+        <span className={`confirm__state confirm__state--${confirm.state}`} role="status">
+          {CONFIRM_DONE[confirm.state] ?? ""}
+        </span>
+      )}
     </div>
   );
 }

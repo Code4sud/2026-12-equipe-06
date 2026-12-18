@@ -76,6 +76,24 @@ export interface RunResult {
    * or the statistics panel preference ("Masque les statistiques" -> {stats: false})
    */
   ui?: { cameras?: boolean; stats?: boolean; feeds?: { names: (CameraId | "all")[]; show: boolean } };
+  /**
+   * interface action from ClawBot (lib/interfaceActions.ts): {id, action, args} to run in the interface and report,
+   * with confirm: true when the operator must confirm it first (sandbox address); or the result of a server action
+   * ({action: "sandbox.status", result}).
+   */
+  interface?: InterfaceResult;
+}
+
+export type InterfaceResult =
+  | { id: string; action: string; args: Record<string, unknown>; confirm?: boolean }
+  | { action: "sandbox.status"; result: { status: "available" | "unavailable" | "unknown"; detail: string; url: string } };
+
+/** A sensitive interface action waiting for the operator's explicit confirmation, shown as a card. */
+export interface PendingConfirmation {
+  id: string;
+  /** the validated sandbox address that would be applied */
+  url: string;
+  state: "pending" | "sending" | "confirmed" | "cancelled" | "failed";
 }
 
 export type CameraId = "top" | "gripper" | "depth";
@@ -126,6 +144,8 @@ export interface ChatMessage {
   stopError?: string;
   /** agent message: when its final answer reached the browser (ms since epoch), shown on hover */
   at?: number;
+  /** sensitive interface action awaiting the operator's explicit confirmation (new sandbox address) */
+  confirm?: PendingConfirmation;
 }
 
 /** One line of the NDJSON stream sent by POST /run. */

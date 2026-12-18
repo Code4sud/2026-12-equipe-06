@@ -41,6 +41,14 @@ test("organisations keep their real, distinct roles", () => {
   for (const o of ORGANISATION_GROUPS.flatMap((g) => g.members)) assert.ok(o.role.length > 0, `${o.name} has a role`);
 });
 
+test("organisation and school links are https; iQANTO, whose site is not known, has none", () => {
+  for (const o of [...ORGANISATION_GROUPS.flatMap((g) => g.members), ...SCHOOLS]) {
+    if (o.href) assert.match(o.href, /^https:\/\/[^/]+\.[a-z]+\//, o.name);
+  }
+  const iqanto = ORGANISATION_GROUPS.flatMap((g) => g.members).find((o) => o.id === "iqanto");
+  assert.equal(iqanto?.href, undefined);
+});
+
 test("the hackathon link points to the official site", () => {
   assert.equal(HACKATHON_SITE.href, "https://belugo.code4sud.fr/");
   assert.equal(HACKATHON_SITE.label, "Découvrir le hackathon Code4Sud");

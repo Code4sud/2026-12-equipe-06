@@ -504,6 +504,12 @@
   background: var(--story-logo-tile);
   color: var(--story-logo-ink);
 }
+.logotile--link {
+  text-decoration: none;
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.3s var(--story-ease);
+}
+.logotile--link:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); transform: translateY(-1px); }
+.logotile--link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .orgs__group--lead .logotile { --logo-h: 26px; height: 48px; min-width: 92px; }
 .logotile img { display: block; height: var(--logo-h); width: auto; max-width: 132px; object-fit: contain; }
 /* monochrome white official marks (AMD) are shown in their black version on the light tile */

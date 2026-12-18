@@ -325,14 +325,30 @@ function OrgGroup({ group, lead = false }: { group: (typeof ORGANISATION_GROUPS)
 
 /**
  * An organisation's official logo, untouched, on a light tile in both themes so its own colours always read; the
- * name in type while the file is missing. Its role is given to screen readers and as a tooltip.
+ * name in type while the file is missing. Its role is given to screen readers and as a tooltip, and the tile opens
+ * the organisation's site in a new tab when it is known.
  */
 function LogoTile({ org }: { org: Organisation }) {
   const src = LOGOS[org.id];
-  return (
-    <span className={`logotile ${src ? "" : "logotile--text"}`} title={`${org.name} · ${org.role}`}>
-      {src ? <img src={src} alt={org.name} decoding="async" draggable={false} data-mono={org.whiteMonoLogo ? "white" : undefined} /> : <span className="logotile__name">{org.name}</span>}
-      <span className="sr-only">{`, ${org.role}`}</span>
+  const content = (
+    <>
+      {src ? (
+        <img src={src} alt={org.name} decoding="async" draggable={false} data-mono={org.whiteMonoLogo ? "white" : undefined} />
+      ) : (
+        <span className="logotile__name">{org.name}</span>
+      )}
+      <span className="sr-only">{`, ${org.role}${org.href ? " (site officiel, nouvel onglet)" : ""}`}</span>
+    </>
+  );
+  const title = `${org.name} · ${org.role}`;
+  // a tile is a link only when the organisation's site is known: never a dead link
+  return org.href ? (
+    <a className={`logotile logotile--link ${src ? "" : "logotile--text"}`} href={org.href} target="_blank" rel="noopener noreferrer" title={title}>
+      {content}
+    </a>
+  ) : (
+    <span className={`logotile ${src ? "" : "logotile--text"}`} title={title}>
+      {content}
     </span>
   );
 }

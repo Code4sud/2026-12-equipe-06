@@ -6,7 +6,8 @@
  * - roles of the organisations: the official hackathon site (« Qui apporte quoi », belugo.code4sud.fr) and README.md;
  * - names and schools: projet.json;
  * - GitHub accounts: the authors of this repository's commits, as GitHub itself links them;
- * - LinkedIn profiles: given by the team.
+ * - LinkedIn profiles: given by the team;
+ * - websites of the organisations: their own domains, and the schools' pages as code4sud.fr links them.
  *
  * A link or a picture that is not known stays empty: the card then shows no button for it (never a dead link) and
  * initials instead of the photo. Logos and photos are plain files, picked up by name (see components/story):
@@ -27,6 +28,8 @@ export interface Organisation {
   name: string;
   /** what it brings to the hackathon, in the words of the official site */
   role: string;
+  /** its official website, opened in a new tab from its logo; left out when it is not known */
+  href?: string;
   /**
    * the official logo file is the brand's white monochrome version (the one its own site serves): it is then shown
    * in the brand's black version on the light logo tile, without editing the file
@@ -43,17 +46,17 @@ export const ORGANISATION_GROUPS: readonly { id: string; label: string; members:
     id: "organisers",
     label: "Organisé par",
     members: [
-      { id: "code4sud", name: "Code4Sud", role: "Porte et coordonne l'événement" },
-      { id: "oreus", name: "Oreus", role: "Plateforme, SDK et puissance de calcul" },
-      { id: "hpe", name: "HPE", role: "Partenaire majeur, mentors" },
+      { id: "code4sud", name: "Code4Sud", role: "Porte et coordonne l'événement", href: "https://code4sud.fr/" },
+      { id: "oreus", name: "Oreus", role: "Plateforme, SDK et puissance de calcul", href: "https://oreus.ai/" },
+      { id: "hpe", name: "HPE", role: "Partenaire majeur, mentors", href: "https://www.hpe.com/fr/fr/home.html" },
     ],
   },
   {
     id: "support",
     label: "Avec le soutien de",
     members: [
-      { id: "amd", name: "AMD", role: "Partenaire technologique de HPE", whiteMonoLogo: true },
-      { id: "bpifrance", name: "Bpifrance", role: "Financeur public" },
+      { id: "amd", name: "AMD", role: "Partenaire technologique de HPE", whiteMonoLogo: true, href: "https://www.amd.com/fr.html" },
+      { id: "bpifrance", name: "Bpifrance", role: "Financeur public", href: "https://www.bpifrance.fr/" },
     ],
   },
   {
@@ -65,8 +68,8 @@ export const ORGANISATION_GROUPS: readonly { id: string; label: string; members:
 
 /** schools of the team (projet.json), shown as « students from », with no claim of an official partnership */
 export const SCHOOLS: readonly Organisation[] = [
-  { id: "epitech", name: "Epitech", role: "École" },
-  { id: "simplon-sud", name: "Simplon Sud", role: "École" },
+  { id: "epitech", name: "Epitech", role: "École", href: "https://www.epitech.eu/" },
+  { id: "simplon-sud", name: "Simplon Sud", role: "École", href: "https://www.simplon.co/region/sud" },
 ];
 
 export interface TeamMember {

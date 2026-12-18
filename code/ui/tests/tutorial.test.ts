@@ -9,16 +9,20 @@ import {
   availableSteps,
   markTutorialSeen,
   nextState,
+  openScene,
   placeBubble,
   resolveStep,
   scheduleFirstVisit,
+  sceneChange,
   spotlightRect,
+  stepReachable,
   STORY_END_EVENT,
   TOUR_START,
   TUTORIAL_COOKIE,
   tutorialSeen,
   type Rect,
   type StepDefinition,
+  type TourScene,
 } from "../src/lib/tutorial.ts";
 import { readFlag, writeFlag } from "../src/lib/cookies.ts";
 
@@ -197,6 +201,64 @@ test("navigation only moves forward and skips unavailable steps", () => {
 
 test("with no step available the intro leads straight to the conclusion, nobody is stuck", () => {
   assert.equal(nextState(TOUR_START, 3, () => false).phase, "outro");
+});
+
+/* ---------- windows: documentation and settings ---------- */
+
+const DOCS: TourScene = { id: "docs", opener: "docs", dialog: "docs-dialog" };
+const SETTINGS: TourScene = { id: "settings", opener: "settings", dialog: "settings-dialog" };
+const TOUR: StepDefinition<string>[] = [
+  { id: "chat", variants: [{ targets: ["composer"], content: "chat" }] },
+  { id: "docs-open", opens: DOCS, variants: [{ targets: ["docs"], content: "?" }] },
+  { id: "docs-tabs", scene: DOCS, variants: [{ targets: ["docs-tabs"], content: "tabs" }] },
+  { id: "settings-open", opens: SETTINGS, variants: [{ targets: ["settings"], content: "button" }] },
+  { id: "settings-layout", scene: SETTINGS, variants: [{ targets: ["settings-layout"], content: "layout" }] },
+];
+
+/** A page where each anchor is shown or not, and each dialog open or not. */
+function page(present: Record<string, boolean>, open: Record<string, boolean> = {}) {
+  return (sel: string) => {
+    const id = /data-tour="([^"]+)"/.exec(sel)?.[1] ?? "";
+    if (id in open) return { open: open[id], shown: open[id] } as unknown as Element;
+    return id in present ? el(present[id]) : null;
+  };
+}
+
+test("a step of a closed window counts when the window's button is on screen: the tour will open it", () => {
+  const find = page({ composer: true, docs: true, settings: true, "docs-tabs": false }, { "docs-dialog": false });
+  assert.equal(stepReachable(TOUR[2], { find, shown: shownCheck }), true);
+  // no ? button on screen (or not rendered): the window cannot be opened, its steps are skipped
+  const noButton = page({ composer: true, settings: true });
+  assert.equal(stepReachable(TOUR[1], { find: noButton, shown: shownCheck }), false);
+  assert.equal(stepReachable(TOUR[2], { find: noButton, shown: shownCheck }), false);
+});
+
+test("once its window is open, a step needs its own element", () => {
+  const open = page({ docs: true, "docs-tabs": true }, { "docs-dialog": true });
+  assert.equal(stepReachable(TOUR[2], { find: open, shown: shownCheck, open: "docs" }), true);
+  const empty = page({ docs: true, "docs-tabs": false }, { "docs-dialog": true });
+  assert.equal(stepReachable(TOUR[2], { find: empty, shown: shownCheck, open: "docs" }), false);
+});
+
+test("a window closed by the user skips the rest of its part, the tour goes on after it", () => {
+  const find = page({ composer: true, docs: true, settings: true, "settings-layout": true });
+  const dismissed = new Set(["docs"]);
+  const available = (i: number) => stepReachable(TOUR[i], { find, shown: shownCheck, dismissed });
+  // from the ? step, the documentation steps are skipped: next is the settings button
+  assert.deepEqual(nextState({ phase: "step", index: 1 }, TOUR.length, available), { phase: "step", index: 3 });
+});
+
+test("windows between two steps: the one left behind closes, the one needed opens, the same one stays", () => {
+  assert.deepEqual(sceneChange(null, DOCS), { open: DOCS });
+  assert.deepEqual(sceneChange(DOCS, DOCS), {});
+  assert.deepEqual(sceneChange(DOCS, SETTINGS), { close: DOCS, open: SETTINGS });
+  assert.deepEqual(sceneChange(SETTINGS, undefined), { close: SETTINGS });
+  assert.deepEqual(sceneChange(null, undefined), {});
+});
+
+test("the open window is found among the ones the tour uses", () => {
+  assert.equal(openScene(TOUR, page({}, { "docs-dialog": false, "settings-dialog": true }))?.id, "settings");
+  assert.equal(openScene(TOUR, page({}, { "docs-dialog": false, "settings-dialog": false })), null);
 });
 
 /* ---------- placement ---------- */

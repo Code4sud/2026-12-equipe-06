@@ -69,9 +69,6 @@ export function DocModal({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement
         if (e.target === e.currentTarget) e.currentTarget.close();
       }}
     >
-      <span className="doc__glow doc__glow--a" aria-hidden="true" />
-      <span className="doc__glow doc__glow--b" aria-hidden="true" />
-
       <div className="doc__panel">
         <header className="doc__head">
           <Logo size={26} />

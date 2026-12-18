@@ -6,7 +6,6 @@
    ============================================================ */
 
 :root, :root[data-theme="light"] {
-  --settings-scrim: #00000014;
   --settings-shadow: 0 24px 64px #0000002e, 0 2px 8px #00000014;
   /* miniatures : une couleur par zone, reprise de la charte (accent, bleu des lueurs, ambre) */
   --lp-chat: var(--accent);
@@ -14,21 +13,10 @@
   --lp-stats: #b7791f;
 }
 :root[data-theme="dark"] {
-  --settings-scrim: #00000059;
   --settings-shadow: 0 24px 64px #000000a6, 0 2px 8px #00000066;
   --lp-chat: var(--accent);
   --lp-cams: #7ea6e8;
   --lp-stats: #dfa94a;
-}
-
-/* fond neutre : un léger voile gris et un flou, aucune couleur ni lueur */
-.settings[open] {
-  background: var(--settings-scrim);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-}
-@starting-style {
-  .settings[open] { background: transparent; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); }
 }
 
 .settings__panel {

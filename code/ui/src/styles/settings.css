@@ -147,6 +147,12 @@
 .btn--primary:active { opacity: 0.76; }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* ---------- guides : une ligne de description, une action pour les rejouer ---------- */
+
+.settings__replay { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); }
+.settings__replay .settings__hint { flex: 1 1 220px; }
+.settings__replay .btn { gap: 6px; }
+
 /* ---------- disposition : trois cartes avec une miniature ---------- */
 
 .layouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }

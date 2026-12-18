@@ -6,6 +6,7 @@ import { ChatPanel } from "./components/ChatPanel";
 import { InfoTip } from "./components/InfoTip";
 import { SettingsIcon, SettingsModal } from "./components/SettingsModal";
 import { StatsPanel } from "./components/StatsPanel";
+import { StoryPresentation } from "./components/story/StoryPresentation";
 import {
   activePreset,
   ALL_FEEDS,
@@ -26,6 +27,7 @@ import { isExecStatus, nextStatus, requestCancel, stoppableRuns, stopPending } f
 import { DEFAULT_SELECTION_MODE, runRequest, selectionText, type SelectionMode } from "./lib/selection";
 import { summarizeCompute } from "./lib/telemetry";
 import { latestSnapshot, sceneStats } from "./lib/scene";
+import { finishStory, shouldAutoOpen, type StoryEnd } from "./lib/story";
 import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 import { useCameraFrames } from "./lib/useCameraFrames";
 
@@ -75,6 +77,19 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [robotUrl, setRobotUrl] = useState(() => localStorage.getItem(URL_KEY) ?? "");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // story presentation: opens by itself on the first visit only (read synchronously, so it is there on the first
+  // render); a replay from the settings mounts it again from the first slide, whatever the cookie says
+  const [storyOpen, setStoryOpen] = useState(shouldAutoOpen);
+  const [storyRound, setStoryRound] = useState(0);
+  const endStory = useCallback((reason: StoryEnd) => {
+    setStoryOpen(false);
+    finishStory(reason);
+  }, []);
+  const replayStory = useCallback(() => {
+    setSettingsOpen(false);
+    setStoryRound((r) => r + 1);
+    setStoryOpen(true);
+  }, []);
   // single source of truth for what is wanted on screen: settings cards, ClawBot and the statistics tab all go
   // through this reducer (lib/layout.ts); a ref mirrors it so a command can be confirmed from the state it produced
   const [display, dispatchDisplay] = useReducer(displayReducer, undefined, initialDisplayState);
@@ -519,6 +534,7 @@ export default function App() {
         )}
       </main>
 
+      {storyOpen && <StoryPresentation key={storyRound} onEnd={endStory} />}
       <CameraModal target={camera} online={connected} onClose={() => setCamera(null)} />
       <SettingsModal
         open={settingsOpen}
@@ -534,6 +550,7 @@ export default function App() {
         selectionMode={selectionMode}
         onSelectionModeChange={setSelectionMode}
         understanding={understanding}
+        onReplayStory={replayStory}
       />
     </div>
   );

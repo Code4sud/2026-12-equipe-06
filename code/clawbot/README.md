@@ -79,6 +79,13 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   l'écran correspond de nouveau à une carte, elle est cochée. Seule la disposition choisie dans les paramètres est gardée au rechargement ; une demande faite à ClawBot
   est temporaire. La confirmation de ClawBot est écrite d'après l'état réellement appliqué ; une commande invalide
   ne change rien et le dit. Un flux masqué n'est plus demandé au serveur ;
+- **interface actions driven by ClawBot**: « Ouvre la documentation », « Passe en mode sombre », « Active / Désactive
+  le Bypass All », « Quel est le statut de la sandbox ? », « Change l'adresse de la sandbox pour https://… » (explicit
+  confirmation card), « Relance le tutoriel », « Relance la présentation de ClawBot ». A closed allow-list with strict
+  argument schemas, validated by the server; the interface runs each action with its own existing control and
+  reports the state really shown, and only then does ClawBot confirm it. Every sandbox address the server calls goes
+  through one security policy (https:443 public, or hosts allowed in `.env`; never internal or metadata addresses, no
+  redirects). Details, schemas and limits: [`INTERFACE_ACTIONS.md`](INTERFACE_ACTIONS.md);
 - **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
   pourquoi ce cube et ce plateau, comment il saisit, ce que montre la caméra de pince, le contrôle final)
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;

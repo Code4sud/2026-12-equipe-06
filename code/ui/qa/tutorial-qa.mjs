@@ -10,7 +10,8 @@
  * Covers: first visit, intro, every spotlight and its bubble (inside the viewport, never over the element),
  * forward-only navigation, closing at any time, finishing, the dedicated cookie, no automatic reappearance,
  * replay from the settings, the chain after the story presentation, cookies blocked, hidden sections,
- * light and dark themes, desktop, tablet and mobile, layout changes during a step.
+ * light and dark themes, desktop, tablet and mobile, layout changes during a step, and the guided tours of the
+ * documentation and the settings: really opened, usable while highlighted, closed by the user or by the tour.
  */
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -63,7 +64,7 @@ async function geometry(p) {
 
 async function walk(p, tag, shots = true) {
   const seen = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 30; i++) {
     await sleep(700);
     if (await p.locator(".tour__card--outro").count()) break;
     const g = await geometry(p);
@@ -107,7 +108,7 @@ async function walk(p, tag, shots = true) {
   await p.getByRole("button", { name: "Recommencer le tutoriel" }).click(); await sleep(600);
   check("replay: settings closed, intro shown", (await p.locator("dialog.settings[open]").count()) === 0 && (await p.getByRole("heading", { name: "Découvrez comment piloter ClawBot" }).isVisible()));
   await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(700);
-  check("replay: starts at step 1", (await geometry(p))?.count === "Étape 1 sur 6");
+  check("replay: starts at step 1", /^Étape 1 sur \d+$/.test((await geometry(p))?.count ?? ""));
   await p.keyboard.press("Escape"); await sleep(300);
   check("Escape closes at once", (await p.locator(".tour").count()) === 0);
   check("replay: user settings untouched", themeBefore === (await p.evaluate(() => JSON.stringify({ ...localStorage }))));
@@ -216,12 +217,176 @@ for (const vp of [{ width: 820, height: 1180, name: "tablet" }, { width: 390, he
   const { ctx, p } = await page();
   await p.goto(URL); await sleep(1500);
   await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(400);
-  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(800); // composer step
+  await goTo(p, "Parlez-lui simplement"); // composer step
   const before = await p.evaluate(() => document.querySelector(".tour__spot").getBoundingClientRect().width);
   await p.setViewportSize({ width: 900, height: 800 }); await sleep(900);
   const after = await p.evaluate(() => ({ spot: document.querySelector(".tour__spot").getBoundingClientRect(), el: document.querySelector("[data-tour=composer]").getBoundingClientRect() }));
   const ex = Math.max(4, after.el.left - 6), er = Math.min(900 - 4, after.el.right + 6);
   check("resize: spotlight follows the element", Math.abs(after.spot.left - ex) < 2 && Math.abs(after.spot.width - (er - ex)) < 2 && after.spot.width !== before, `${before} -> ${after.spot.width}`);
+  await ctx.close();
+}
+
+// 9. documentation tour: opened for real by the ? button, usable while highlighted, closed by the tour
+async function stepTitle(p) { return p.evaluate(() => document.querySelector(".tour__bubble .tour__title")?.textContent ?? null); }
+const dialogOpen = (p, id) => p.evaluate((id) => Boolean(document.querySelector(`[data-tour=${id}]`)?.open), id);
+async function goTo(p, title) {
+  for (let i = 0; i < 30 && (await stepTitle(p)) !== title; i++) {
+    await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(500);
+  }
+  await sleep(400);
+  return (await stepTitle(p)) === title;
+}
+const counter = async (p) => Number(/Étape (\d+)/.exec((await p.locator(".tour__count").textContent()) ?? "")?.[1]);
+{
+  const { ctx, p, errors } = await page();
+  await p.goto(URL); await sleep(1500);
+  await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(500);
+  check("docs: the ? step is reached", await goTo(p, "La documentation"));
+  check("docs: closed before the step", !(await dialogOpen(p, "docs-dialog")));
+  check("docs: main button opens it", (await p.locator(".tour__bubble .tour__btn--primary").textContent()).includes("Ouvrir la documentation"));
+  const before = await counter(p);
+  // the user clicks the real ? button through the spotlight: the documentation opens and the tour follows
+  await p.getByRole("button", { name: "Ouvrir la documentation de ClawBot" }).click(); await sleep(900);
+  check("docs: really opened by the ? button", await dialogOpen(p, "docs-dialog"));
+  check("docs: tour moved on to the tabs", (await stepTitle(p)) === "Six rubriques" && (await counter(p)) === before + 1);
+  check("docs: tutorial rendered inside the open window", await p.evaluate(() => document.querySelector(".tour")?.parentElement?.matches("dialog[open]")));
+  const g = await geometry(p);
+  check("docs: bubble inside viewport, not over the tabs", g?.inside && !g?.ov);
+  // the highlighted tabs stay usable
+  await p.getByRole("tab", { name: "Agent IA" }).click(); await sleep(500);
+  check("docs: a highlighted tab can be clicked", (await p.getByRole("tab", { name: "Agent IA" }).getAttribute("aria-selected")) === "true");
+  check("docs: still on the same step after the click", (await stepTitle(p)) === "Six rubriques");
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(700);
+  check("docs: content step", (await stepTitle(p)) === "Lire une rubrique");
+  await p.screenshot({ path: `${OUT}/docs-body.png` });
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(700);
+  check("docs: closing step", (await stepTitle(p)) === "Revenir au tutoriel");
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(800);
+  check("docs: closed by the tour, progress kept", !(await dialogOpen(p, "docs-dialog")) && (await stepTitle(p)) === "Les paramètres");
+  check("docs: no console error", errors.length === 0, errors.join(" / "));
+  await ctx.close();
+}
+
+// 10. documentation closed by the user (Escape) in the middle: the tour goes on, nothing lost
+{
+  const { ctx, p } = await page();
+  await p.goto(URL); await sleep(1500);
+  await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(500);
+  await goTo(p, "La documentation");
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(900);
+  const at = await counter(p);
+  await p.keyboard.press("Escape"); await sleep(900);
+  check("Escape in the docs: the documentation closes", !(await dialogOpen(p, "docs-dialog")));
+  check("Escape in the docs: the tour carries on with the settings", (await p.locator(".tour").count()) === 1 && (await stepTitle(p)) === "Les paramètres", `${await stepTitle(p)}`);
+  check("Escape in the docs: progress moves forward", (await counter(p)) === at + 1);
+  await ctx.close();
+}
+
+// 11. « Passer cette visite » skips the documentation without opening it
+{
+  const { ctx, p } = await page();
+  await p.goto(URL); await sleep(1500);
+  await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(500);
+  await goTo(p, "La documentation");
+  await p.getByRole("button", { name: "Passer cette visite" }).click(); await sleep(800);
+  check("skip the docs: never opened, next part shown", !(await dialogOpen(p, "docs-dialog")) && (await stepTitle(p)) === "Les paramètres");
+  await ctx.close();
+}
+
+// 12. settings tour: opened for real, a layout card can be tried, closed by the user or by the tour
+for (const dark of [false, true]) {
+  const tag = dark ? "settings-dark" : "settings-light";
+  const { ctx, p, errors } = await page({ dark, dsf: 2, mock: true, init: () => localStorage.setItem("clawbot:layout", "cameras") });
+  await p.goto(URL); await sleep(2500);
+  await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(500);
+  await goTo(p, "Les paramètres");
+  check(`${tag}: settings closed before the step`, !(await dialogOpen(p, "settings-dialog")));
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(1000);
+  check(`${tag}: really opened by the tour`, await dialogOpen(p, "settings-dialog"));
+  check(`${tag}: sandbox step`, (await stepTitle(p)) === "L'adresse de la sandbox");
+  check(`${tag}: rendered inside the settings window`, await p.evaluate(() => document.querySelector(".tour")?.parentElement?.matches("dialog.settings[open]")));
+  await p.screenshot({ path: `${OUT}/${tag}-sandbox.png` });
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(700);
+  check(`${tag}: layouts step`, (await stepTitle(p)) === "Trois dispositions");
+  await p.screenshot({ path: `${OUT}/${tag}-layouts.png` });
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(700);
+  check(`${tag}: apply and revert step`, (await stepTitle(p)) === "Appliquer, puis revenir en arrière");
+  // try a card through the spotlight: applied at once, then back to the previous one
+  await p.getByRole("radio", { name: /^Chatbot\s*$/ }).click(); await sleep(500);
+  check(`${tag}: a card applies at once`, (await p.locator("main.layout--chat").count()) === 1);
+  await p.getByRole("radio", { name: /^Chatbot \+ caméras\s*(Par défaut)?$/ }).click(); await sleep(500);
+  check(`${tag}: back to the previous card`, (await p.locator("main.layout--cameras").count()) === 1 && (await p.evaluate(() => localStorage.getItem("clawbot:layout"))) === "cameras");
+  check(`${tag}: tour still on the same step`, (await stepTitle(p)) === "Appliquer, puis revenir en arrière");
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(700);
+  check(`${tag}: selection step`, (await stepTitle(p)) === "Le choix des objets");
+  await p.screenshot({ path: `${OUT}/${tag}-selection.png` });
+  if (!dark) {
+    await goTo(p, "Enregistrer et fermer");
+    await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(900);
+    check(`${tag}: closed by the tour, conclusion shown`, !(await dialogOpen(p, "settings-dialog")) && (await p.locator(".tour__card--outro").count()) === 1);
+  } else {
+    // on the closing step the window's own ✕ is highlighted and usable: closing it yourself goes on as well
+    await goTo(p, "Enregistrer et fermer");
+    await p.getByRole("button", { name: "Fermer les paramètres de ClawBot" }).click(); await sleep(900);
+    check(`${tag}: closed by the user with ✕, the tour reaches its conclusion`, !(await dialogOpen(p, "settings-dialog")) && (await p.locator(".tour__card--outro").count()) === 1);
+  }
+  check(`${tag}: no console error`, errors.length === 0, errors.join(" / "));
+  await ctx.close();
+}
+
+// 12b. settings closed by the user with Escape in the middle: the rest of the settings part is skipped
+{
+  const { ctx, p } = await page();
+  await p.goto(URL); await sleep(1500);
+  await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(500);
+  await goTo(p, "Les paramètres");
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(900);
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(700);
+  await p.keyboard.press("Escape"); await sleep(900);
+  check("Escape in the settings: window closed, tour goes on to its conclusion", !(await dialogOpen(p, "settings-dialog")) && (await p.locator(".tour__card--outro").count()) === 1);
+  await ctx.close();
+}
+
+// 13. closing the tutorial inside a window closes the window too; the page is left as it was
+{
+  const { ctx, p } = await page();
+  await p.goto(URL); await sleep(1500);
+  await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(500);
+  await goTo(p, "Les paramètres");
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(900);
+  await p.getByRole("button", { name: "Fermer le tutoriel" }).click(); await sleep(500);
+  check("close inside the settings: tutorial and settings closed", (await p.locator(".tour").count()) === 0 && !(await dialogOpen(p, "settings-dialog")));
+  check("close inside the settings: cookie set", (await cookie(ctx))?.value === "1");
+  // replay from the settings while nothing is open
+  await p.getByRole("button", { name: "Ouvrir les paramètres de ClawBot" }).click(); await sleep(300);
+  await p.getByRole("button", { name: "Recommencer le tutoriel" }).click(); await sleep(600);
+  check("replay after a close: intro again", await p.getByRole("heading", { name: "Découvrez comment piloter ClawBot" }).isVisible());
+  await ctx.close();
+}
+
+// 14. mobile: documentation and settings tours
+for (const dark of [false, true]) {
+  const tag = dark ? "mobile-dark-windows" : "mobile-light-windows";
+  const { ctx, p } = await page({ viewport: { width: 390, height: 844 }, dark, dsf: 2 });
+  await p.goto(URL); await sleep(1500);
+  await p.getByRole("button", { name: "Commencer le tutoriel" }).click(); await sleep(500);
+  await goTo(p, "La documentation");
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(900);
+  for (const title of ["Six rubriques", "Lire une rubrique", "Revenir au tutoriel"]) {
+    const g = await geometry(p);
+    check(`${tag}: « ${title} » shown, bubble inside the screen`, (await stepTitle(p)) === title && g?.inside, `${await stepTitle(p)}`);
+    await p.screenshot({ path: `${OUT}/${tag}-${title.split(" ")[0]}.png` });
+    await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(800);
+  }
+  await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(1000);
+  for (let i = 0; i < 8 && (await dialogOpen(p, "settings-dialog")); i++) {
+    const g = await geometry(p);
+    check(`${tag}: settings « ${g?.title} » bubble inside the screen`, g?.inside);
+    if (!g?.big) check(`${tag}: settings « ${g?.title} » bubble does not cover the element`, !g?.ov);
+    await p.screenshot({ path: `${OUT}/${tag}-settings-${i + 1}.png` });
+    await p.locator(".tour__bubble .tour__btn--primary").click(); await sleep(800);
+  }
+  check(`${tag}: conclusion after the settings`, (await p.locator(".tour__card--outro").count()) === 1);
   await ctx.close();
 }
 

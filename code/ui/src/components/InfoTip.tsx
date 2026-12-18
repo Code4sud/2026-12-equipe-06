@@ -10,6 +10,7 @@ export function InfoTip() {
       <button
         type="button"
         className="iconbtn iconbtn--glyph"
+        data-tour="docs"
         onClick={() => dialogRef.current?.showModal()}
         aria-label="Ouvrir la documentation de ClawBot"
         aria-haspopup="dialog"

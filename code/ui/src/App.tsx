@@ -436,7 +436,7 @@ export default function App() {
 
         <span className="topbar__spacer" />
 
-        <span className="statusline">
+        <span className="statusline" data-tour="status">
           <span className={`dot ${connected ? "dot--ok" : "dot--bad"}`} />
           <span>{connected ? "Connecté" : "Hors ligne"}</span>
         </span>

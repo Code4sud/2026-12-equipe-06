@@ -5,6 +5,9 @@
  * - A step points at real interface elements through stable `data-tour` attributes, never fixed coordinates.
  * - A step has ordered variants: the first one whose element is on screen is used (statistics open, then their
  *   tab, then the settings button with an explanation). A step with no variant on screen is skipped.
+ * - A step may live in a window of the dashboard (documentation, settings): its scene. The tutorial opens that
+ *   window for real through its own button when the step is entered, and closes it when the tour leaves it. A
+ *   window closed by the user ends its part of the tour: the next steps outside it follow, nothing is lost.
  * - Navigation only moves forward; the run can be closed at any time.
  * - Persistence: a dedicated cookie, independent of the story presentation (lib/cookies.ts).
  */
@@ -39,8 +42,21 @@ export interface StepVariant<C> {
   content: C;
 }
 
+/** A window of the dashboard that some steps take place in (a native `<dialog>`). */
+export interface TourScene {
+  id: string;
+  /** anchor of the dashboard button that opens it: the tutorial clicks it, the existing mechanism does the rest */
+  opener: string;
+  /** anchor of the `<dialog>` element itself */
+  dialog: string;
+}
+
 export interface StepDefinition<C> {
   id: string;
+  /** the window this step takes place in, opened by the tutorial when the step is entered */
+  scene?: TourScene;
+  /** the step presents the button of this window: clicking that button yourself moves on, like « Suivant » */
+  opens?: TourScene;
   variants: StepVariant<C>[];
 }
 
@@ -75,6 +91,50 @@ export function resolveStep<C>(step: StepDefinition<C>, find: Finder = defaultFi
 /** Steps available now, in order (used for the progress indicator). */
 export function availableSteps<C>(steps: StepDefinition<C>[], find: Finder = defaultFinder, shown = isShown): string[] {
   return steps.filter((s) => resolveStep(s, find, shown)).map((s) => s.id);
+}
+
+/* ---------- windows (scenes) ---------- */
+
+/** The dialog of a scene, if it is in the page. */
+export function sceneDialog(scene: TourScene, find: Finder = defaultFinder): HTMLDialogElement | null {
+  return find(tourTarget(scene.dialog)) as HTMLDialogElement | null;
+}
+
+export const sceneIsOpen = (scene: TourScene, find: Finder = defaultFinder) => Boolean(sceneDialog(scene, find)?.open);
+
+/** The scene whose window is open now, among the ones the steps use. */
+export function openScene<C>(steps: StepDefinition<C>[], find: Finder = defaultFinder): TourScene | null {
+  for (const step of steps) if (step.scene && sceneIsOpen(step.scene, find)) return step.scene;
+  return null;
+}
+
+/** What to do with the windows between two steps: close the one left behind, open the one the next step needs. */
+export function sceneChange(current: TourScene | null, wanted: TourScene | undefined): { close?: TourScene; open?: TourScene } {
+  if (current?.id === wanted?.id) return {};
+  return { ...(current ? { close: current } : {}), ...(wanted ? { open: wanted } : {}) };
+}
+
+export interface Reach {
+  find?: Finder;
+  shown?: (el: Element | null) => el is Element;
+  /** scenes whose window the user closed during the run: their remaining steps are skipped */
+  dismissed?: ReadonlySet<string>;
+  /** scene whose window is open now */
+  open?: string | null;
+}
+
+/**
+ * Whether a step can be shown. A step of a closed window counts when the window's button is on screen (the tutorial
+ * will open it); once the window is open, its element must be there. A step of a window the user closed: no.
+ */
+export function stepReachable<C>(step: StepDefinition<C>, { find = defaultFinder, shown = isShown, dismissed, open = null }: Reach = {}): boolean {
+  if (step.scene) {
+    if (dismissed?.has(step.scene.id)) return false;
+    if (open === step.scene.id) return resolveStep(step, find, shown) !== null;
+    return shown(find(tourTarget(step.scene.opener)));
+  }
+  if (step.opens && dismissed?.has(step.opens.id)) return false;
+  return resolveStep(step, find, shown) !== null;
 }
 
 /* ---------- forward-only navigation ---------- */

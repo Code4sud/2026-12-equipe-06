@@ -155,7 +155,7 @@ export function ChatPanel({
               planifie, agit et vérifie son résultat, en expliquant son raisonnement.
             </p>
             {suggestions.length > 0 && (
-              <div className="suggestions">
+              <div className="suggestions" data-tour="suggestions">
                 {suggestions.map((s) => (
                   <button
                     key={s}
@@ -252,6 +252,7 @@ export function ChatPanel({
                 <button
                   type="button"
                   className={`mic mic--${mic.state}`}
+                  data-tour="dictation"
                   onClick={() => (recording ? mic.stop() : mic.start())}
                   disabled={!online || transcribing || mic.state === "requesting"}
                   aria-pressed={recording}

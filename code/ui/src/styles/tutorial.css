@@ -80,7 +80,7 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: min(352px, calc(100vw - 24px));
+  width: min(368px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
   /* when the room is short, only the body scrolls: the header and « Suivant » always stay visible */
   display: flex;
@@ -223,7 +223,7 @@
 
 .tour__list b { font-weight: 600; }
 
-.tour__list q { quotes: "« " " »"; color: var(--text); font-style: italic; }
+.tour__list q { quotes: "«\00a0" "\00a0»"; color: var(--text); font-style: italic; }
 
 .tour__list kbd {
   display: inline-block;
@@ -460,4 +460,118 @@
   .tour__title--big { font-size: 21px; }
   .tour__bubble { padding: var(--sp-3) var(--sp-3) var(--sp-3); }
   .tour__list { font-size: 12.5px; gap: 4px; }
+}
+
+/* ---------- detailed steps: where, numbered actions, example, skip ---------- */
+
+.tour__where {
+  margin: 0 0 2px;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.tour__list--steps { counter-reset: tour-step; }
+.tour__list--steps li { counter-increment: tour-step; padding-left: 24px; }
+.tour__list--steps li::before {
+  content: counter(tour-step);
+  top: 0.1em;
+  left: 0;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tour__list code,
+.tour__example code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.92em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.tour__example {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-m) var(--radius-m) 0;
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.tour__example q { quotes: "«\00a0" "\00a0»"; font-style: italic; }
+.tour__example-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tour__skip { align-self: center; min-height: 30px; margin-top: var(--sp-2); font-size: 13px; }
+
+.tour__tips {
+  margin: var(--sp-4) 0 0;
+  padding: var(--sp-3);
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+.tour__tips b { color: var(--text); font-weight: 600; }
+
+@media (max-width: 560px) {
+  .tour__example { font-size: 12px; }
+  .tour__tips { font-size: 12.5px; }
+}
+
+/* ---------- the same thing, asked to ClawBot ---------- */
+
+.tour__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-m);
+  font-size: 12.5px;
+}
+.tour__ask-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tour__ask-head svg { width: 13px; height: 13px; color: var(--accent); }
+.tour__ask-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tour__ask-item {
+  quotes: "«\00a0" "\00a0»";
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  line-height: 1.5;
 }

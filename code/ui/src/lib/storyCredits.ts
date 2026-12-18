@@ -62,7 +62,7 @@ export const ORGANISATION_GROUPS: readonly { id: string; label: string; members:
   {
     id: "challenge",
     label: "Sujet robotique porté par",
-    members: [{ id: "iqanto", name: "iQANTO", role: "Fournit son simulateur et des mentors" }],
+    members: [{ id: "iqanto", name: "iQANTO", role: "Fournit son simulateur et des mentors", href: "https://www.iqanto.net/fr" }],
   },
 ];
 

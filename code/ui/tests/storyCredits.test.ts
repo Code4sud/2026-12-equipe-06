@@ -41,12 +41,10 @@ test("organisations keep their real, distinct roles", () => {
   for (const o of ORGANISATION_GROUPS.flatMap((g) => g.members)) assert.ok(o.role.length > 0, `${o.name} has a role`);
 });
 
-test("organisation and school links are https; iQANTO, whose site is not known, has none", () => {
+test("every organisation and school links to its https site", () => {
   for (const o of [...ORGANISATION_GROUPS.flatMap((g) => g.members), ...SCHOOLS]) {
-    if (o.href) assert.match(o.href, /^https:\/\/[^/]+\.[a-z]+\//, o.name);
+    assert.match(o.href ?? "", /^https:\/\/[^/]+\.[a-z]+\//, o.name);
   }
-  const iqanto = ORGANISATION_GROUPS.flatMap((g) => g.members).find((o) => o.id === "iqanto");
-  assert.equal(iqanto?.href, undefined);
 });
 
 test("the hackathon link points to the official site", () => {

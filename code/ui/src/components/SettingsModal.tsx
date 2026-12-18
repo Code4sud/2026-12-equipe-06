@@ -25,6 +25,8 @@ interface SettingsModalProps {
   onSelectionModeChange: (mode: SelectionMode) => void;
   /** how the agent server reads instructions (GET /health): no provider detail ever reaches the browser */
   understanding: "oreus" | "rules" | null;
+  /** restarts the interactive tutorial from its introduction, whatever its cookie says; no setting is reset */
+  onReplayTutorial: () => void;
   /** replays the story presentation from its first slide (closes the settings, changes no other setting) */
   onReplayStory: () => void;
 }
@@ -44,6 +46,7 @@ export function SettingsModal({
   selectionMode,
   onSelectionModeChange,
   understanding,
+  onReplayTutorial,
   onReplayStory,
 }: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -110,6 +113,13 @@ export function SettingsModal({
             </Section>
             <Section id="settings-agent" title="Agent IA">
               <AgentInfo understanding={understanding} />
+            </Section>
+            <Section id="settings-tutorial" title="Tutoriel de ClawBot">
+              <ReplayEntry
+                text="Apprenez à utiliser les fonctionnalités de ClawBot."
+                action="Recommencer le tutoriel"
+                onReplay={onReplayTutorial}
+              />
             </Section>
             <Section id="settings-story" title="Présentation de ClawBot">
               <ReplayEntry

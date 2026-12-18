@@ -64,6 +64,7 @@ export function SettingsModal({
     <dialog
       ref={dialogRef}
       className="doc settings"
+      data-tour="settings-dialog"
       aria-labelledby="settings-title"
       onClose={onClose}
       onClick={(e) => {
@@ -78,6 +79,7 @@ export function SettingsModal({
           <button
             type="button"
             className="iconbtn"
+            data-tour="settings-close"
             onClick={() => dialogRef.current?.close()}
             aria-label="Fermer les paramètres de ClawBot"
             title="Fermer"
@@ -151,9 +153,10 @@ export function BoltIcon() {
   );
 }
 
+/** A settings section; its id doubles as the tutorial anchor (`data-tour`). */
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section className="settings__section" aria-labelledby={id}>
+    <section className="settings__section" aria-labelledby={id} data-tour={id}>
       <h3 id={id}>{title}</h3>
       {children}
     </section>

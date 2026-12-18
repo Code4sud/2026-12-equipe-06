@@ -63,6 +63,7 @@ export function DocModal({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement
     <dialog
       ref={dialogRef}
       className="doc"
+      data-tour="docs-dialog"
       aria-labelledby="doc-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) e.currentTarget.close();
@@ -78,6 +79,7 @@ export function DocModal({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement
           <button
             type="button"
             className="iconbtn doc__close"
+            data-tour="docs-close"
             onClick={() => dialogRef.current?.close()}
             aria-label="Fermer la documentation"
             title="Fermer"
@@ -88,7 +90,7 @@ export function DocModal({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement
           </button>
         </header>
 
-        <div className="doc__tabs" role="tablist" aria-label="Rubriques" ref={tabsRef} onKeyDown={onTabKey}>
+        <div className="doc__tabs" data-tour="docs-tabs" role="tablist" aria-label="Rubriques" ref={tabsRef} onKeyDown={onTabKey}>
           <span className="doc__lens" style={{ width: lens.width, transform: `translateX(${lens.left}px)` }} aria-hidden="true" />
           {TABS.map((t) => (
             <button
@@ -107,7 +109,7 @@ export function DocModal({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement
           ))}
         </div>
 
-        <div className="doc__body" id="doc-body" role="tabpanel" aria-labelledby={`doc-tab-${tab}`} tabIndex={0} ref={bodyRef}>
+        <div className="doc__body" data-tour="docs-body" id="doc-body" role="tabpanel" aria-labelledby={`doc-tab-${tab}`} tabIndex={0} ref={bodyRef}>
           <div className="doc__page" key={tab}>
             {tab === "archi" && <Archi go={select} />}
             {tab === "front" && <Front />}

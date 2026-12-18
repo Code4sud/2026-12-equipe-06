@@ -70,6 +70,11 @@ export function StorySlide({ slide }: { slide: Slide }) {
             <p className="slide__body">{slide.body}</p>
           </Reveal>
         )}
+        {slide.origin && (
+          <Reveal i={5}>
+            <p className="slide__body">{slide.origin}</p>
+          </Reveal>
+        )}
       </div>
       <div className="slide__visual">
         <Visual />

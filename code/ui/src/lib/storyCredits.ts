@@ -48,13 +48,13 @@ export const ORGANISATION_GROUPS: readonly { id: string; label: string; members:
     members: [
       { id: "code4sud", name: "Code4Sud", role: "Porte et coordonne l'événement", href: "https://code4sud.fr/" },
       { id: "oreus", name: "Oreus", role: "Plateforme, SDK et puissance de calcul", href: "https://oreus.ai/" },
-      { id: "hpe", name: "HPE", role: "Partenaire majeur, mentors", href: "https://www.hpe.com/fr/fr/home.html" },
     ],
   },
   {
     id: "support",
     label: "Avec le soutien de",
     members: [
+      { id: "hpe", name: "HPE", role: "Partenaire majeur, mentors", href: "https://www.hpe.com/fr/fr/home.html" },
       { id: "amd", name: "AMD", role: "Partenaire technologique de HPE", whiteMonoLogo: true, href: "https://www.amd.com/fr.html" },
       { id: "bpifrance", name: "Bpifrance", role: "Financeur public", href: "https://www.bpifrance.fr/" },
     ],

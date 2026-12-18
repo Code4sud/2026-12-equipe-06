@@ -749,6 +749,12 @@
   .story__stage { align-items: start; }
 }
 
+/* slide 1 carries two paragraphs: keep it on one screen on short laptop windows */
+@media (max-height: 780px) and (min-width: 901px) {
+  .slide--hook .slide__text { gap: var(--sp-3); }
+  .slide--hook .slide__title { font-size: clamp(26px, 6vh, 46px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .story *,
   .story *::before,

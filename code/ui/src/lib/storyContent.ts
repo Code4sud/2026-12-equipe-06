@@ -14,6 +14,8 @@ export interface StorySlide {
   title: string;
   /** one or two short sentences */
   body?: string;
+  /** second paragraph: who entrusted the project to the team */
+  origin?: string;
 }
 
 export const STORY_SLIDES: readonly StorySlide[] = [
@@ -22,6 +24,7 @@ export const STORY_SLIDES: readonly StorySlide[] = [
     kicker: "Intelligence artificielle × robotique",
     title: "Et si un robot pouvait comprendre ce que vous lui demandez ?",
     body: "ClawBot est un agent d'intelligence artificielle qui pilote le bras robotisé SO-101 à partir de simples instructions en français.",
+    origin: "Iqanto nous a confié la mission de répondre à une problématique précise, avec pour objectif de développer une solution qu'elle pourra ensuite récupérer et utiliser pour ses propres besoins.",
   },
   {
     id: "problem",

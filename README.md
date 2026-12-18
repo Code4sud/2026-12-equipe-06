@@ -28,9 +28,9 @@
 
 <div align="center">
 
-| 🎯 **180 / 180** | 🛡️ **0** | 📍 **0** | 🧩 **7** |
+| 🎯 **180 / 180** | 🛡️ **0** | 📍 **0** | 🧪 **395** |
 |:---:|:---:|:---:|:---:|
-| conversations réussies<br>en simulation, arbitre indépendant | succès annoncé à tort | position de cube ou de plateau<br>écrite en dur | scénarios du hackathon traités<br>(S1-S4, S7-S9) |
+| conversations réussies<br>en simulation, arbitre indépendant | succès annoncé à tort | position de cube ou de plateau<br>écrite en dur | tests automatisés, tous verts<br>(264 pytest + 131 interface) |
 
 </div>
 

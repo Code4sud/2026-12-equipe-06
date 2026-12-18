@@ -34,8 +34,8 @@ test("ids are unique and usable as file names (logos, photos)", () => {
 test("organisations keep their real, distinct roles", () => {
   const byGroup = Object.fromEntries(ORGANISATION_GROUPS.map((g) => [g.id, g.members.map((m) => m.name)]));
   assert.deepEqual(byGroup, {
-    organisers: ["Code4Sud", "Oreus", "HPE"],
-    support: ["AMD", "Bpifrance"],
+    organisers: ["Code4Sud", "Oreus"],
+    support: ["HPE", "AMD", "Bpifrance"],
     challenge: ["iQANTO"],
   });
   for (const o of ORGANISATION_GROUPS.flatMap((g) => g.members)) assert.ok(o.role.length > 0, `${o.name} has a role`);

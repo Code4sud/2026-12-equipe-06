@@ -39,3 +39,22 @@ export const SANDBOX_EXAMPLE = "http://paiper-sandox.tail21cccc.ts.net:3013";
 export function checkSandboxUrl(raw: string): Checked {
   return checkHttpUrl(raw, "L'adresse de la sandbox", SANDBOX_EXAMPLE);
 }
+
+/**
+ * The agent server's verdict on a sandbox address (POST /sandbox/check): the same security policy as for every
+ * request it makes to the sandbox (https on 443, or a host allowed by the server; never an internal address).
+ */
+export async function checkSandboxOnServer(url: string): Promise<Checked> {
+  try {
+    const res = await fetch("/sandbox/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json();
+    if (res.ok && data?.ok === true && typeof data.url === "string") return { ok: true, value: data.url };
+    return { ok: false, error: typeof data?.error === "string" ? data.error : "Adresse refusée par le serveur." };
+  } catch {
+    return { ok: false, error: "Le serveur de l'agent n'a pas pu vérifier cette adresse : réessayez." };
+  }
+}

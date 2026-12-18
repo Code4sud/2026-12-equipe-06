@@ -55,7 +55,9 @@ class RobotAPI:
             t0 = time.perf_counter()
             entry = {"t": time.time(), "method": method, "path": path, "body": body, "attempt": attempt}
             try:
-                r = self.http.request(method, self.base + path, json=body, timeout=timeout or self.timeout)
+                # a redirect is never followed: it could lead the server to an internal address (sandbox_policy.py)
+                r = self.http.request(method, self.base + path, json=body, timeout=timeout or self.timeout,
+                                      allow_redirects=False)
                 entry.update(status=r.status_code, ms=round((time.perf_counter() - t0) * 1000))
                 if binary and r.ok:
                     entry["response"] = f"<{r.headers.get('content-type')} {len(r.content)} octets>"
@@ -67,6 +69,8 @@ class RobotAPI:
                     last = APIError(f"{method} {path} -> {r.status_code}: {r.text[:200]}")
                     self.sleep(1 + attempt)
                     continue
+                if 300 <= r.status_code < 400:
+                    raise APIError(f"{method} {path} -> {r.status_code}: redirection refusée")
                 if not r.ok:  # 4xx (dont 422 validation) : pas de retry, c'est notre requête qui est fausse
                     raise APIError(f"{method} {path} -> {r.status_code}: {r.text[:300]}")
                 return r.content if binary else r.json()

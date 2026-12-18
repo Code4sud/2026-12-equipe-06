@@ -61,7 +61,8 @@ def test_missions_use_the_server_settings_and_the_ui_choices(tmp_path, monkeypat
         seen.append((cfg.oreus_agent, cfg.api_url, kw.get("selection_mode")))
         return {"ok": True}
     monkeypatch.setattr(run_mod, "run_mission", fake_mission)
-    _, r = make(tmp_path, oreus_agent="team.agent.5")
+    # sandbox.example:3013 is plain http on a custom port: accepted only because the server allow-list names it
+    _, r = make(tmp_path, oreus_agent="team.agent.5", sandbox_allowed_hosts=["sandbox.example:3013"])
 
     async def drain(resp):
         return [c async for c in resp.body_iterator]

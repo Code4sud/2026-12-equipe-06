@@ -300,12 +300,13 @@ def test_relay_fetches_once_for_many_clients(monkeypatch):
     calls = []
 
     class R:
-        content, headers = b"png", {"content-type": "image/png"}
+        content, headers, status_code = b"png", {"content-type": "image/png"}, 200
 
         def raise_for_status(self):
             pass
 
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, **kw):
+        assert kw == {"allow_redirects": False}  # a redirect is never followed by the relays
         calls.append(url)
         import time as _t
         _t.sleep(0.05)

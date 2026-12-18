@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { LAYOUT_PRESETS, type LayoutPreset } from "../lib/layout";
 import { SELECTION_MODES, type SelectionMode } from "../lib/selection";
-import { checkSandboxUrl, SANDBOX_EXAMPLE } from "../lib/settings";
+import { checkSandboxOnServer, checkSandboxUrl, SANDBOX_EXAMPLE } from "../lib/settings";
 import "../styles/doc.css";
 import "../styles/settings.css";
 
@@ -200,18 +200,35 @@ function SandboxField({
 }) {
   const [draft, setDraft] = useState(robotUrl);
   const [error, setError] = useState<string | null>(null);
+  // the address in force changed elsewhere (ClawBot, after the operator's confirmation): the field shows it
+  const [shown, setShown] = useState(robotUrl);
+  if (shown !== robotUrl) {
+    setShown(robotUrl);
+    setDraft(robotUrl);
+    setError(null);
+  }
   const dirty = draft.trim().replace(/\/+$/, "") !== robotUrl;
 
-  function submit(e: FormEvent) {
+  const [checking, setChecking] = useState(false);
+
+  async function submit(e: FormEvent) {
     e.preventDefault();
     const checked = checkSandboxUrl(draft);
     if (!checked.ok) {
       setError(checked.error);
       return;
     }
+    // the agent server has the last word: it is the one that calls the sandbox (security policy, no internal address)
+    setChecking(true);
+    const verdict = await checkSandboxOnServer(checked.value);
+    setChecking(false);
+    if (!verdict.ok) {
+      setError(verdict.error);
+      return;
+    }
     // the new address becomes the reference: the dashboard reconnects to it at once, the button goes away
-    onChange(checked.value);
-    setDraft(checked.value);
+    onChange(verdict.value);
+    setDraft(verdict.value);
     setError(null);
   }
 
@@ -239,8 +256,8 @@ function SandboxField({
           aria-describedby={error ? "settings-sandbox-error" : undefined}
         />
         {dirty && (
-          <button type="submit" className="btn btn--primary">
-            Enregistrer
+          <button type="submit" className="btn btn--primary" disabled={checking} aria-busy={checking}>
+            {checking ? "Vérification…" : "Enregistrer"}
           </button>
         )}
       </span>

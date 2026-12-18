@@ -518,6 +518,29 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .choice--on .choice__dot--single { box-shadow: inset 0 0 0 3px var(--surface); }
 .choice--on .choice__dot svg { opacity: 1; transform: none; }
 
+/* confirmation card of a sensitive interface action (new sandbox address asked from ClawBot) */
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+.confirm__label { font-size: var(--fs-caption); color: var(--muted); }
+.confirm__url {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: var(--fs-caption);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.confirm__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.confirm__state { font-size: var(--fs-caption); color: var(--muted); }
+.confirm__state--confirmed { color: var(--ok); }
+.confirm__state--failed { color: var(--bad); }
+
 .choices__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .choices__hint { font-size: var(--fs-caption); color: var(--muted); }
 .choices__confirm {

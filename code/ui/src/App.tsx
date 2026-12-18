@@ -27,11 +27,12 @@ import {
 } from "./lib/layout";
 import { isExecStatus, nextStatus, requestCancel, stoppableRuns, stopPending } from "./lib/execution";
 import { DEFAULT_SELECTION_MODE, runRequest, selectionText, type SelectionMode } from "./lib/selection";
+import { confirmInterfaceAction, runInterfaceAction, type InterfaceHost } from "./lib/interfaceActions";
 import { summarizeCompute } from "./lib/telemetry";
 import { latestSnapshot, sceneStats } from "./lib/scene";
 import { markTutorialSeen, scheduleFirstVisit } from "./lib/tutorial";
 import { finishStory, shouldAutoOpen, type StoryEnd } from "./lib/story";
-import type { CameraId, ChatMessage, LogEntry, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
+import type { CameraId, ChatMessage, LogEntry, PendingConfirmation, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 import { useCameraFrames } from "./lib/useCameraFrames";
 
 type Theme = "light" | "dark";
@@ -121,6 +122,15 @@ export default function App() {
   // object selection mode, chosen in the settings window and kept for the whole conversation until the operator
   // changes it (a reload starts a new conversation, back to the default Manual Selection)
   const [selectionMode, setSelectionMode] = useState<SelectionMode>(DEFAULT_SELECTION_MODE);
+  // documentation dialog, owned here so that the « ? » button and ClawBot open it the same way
+  const docRef = useRef<HTMLDialogElement>(null);
+  // state really in force, read back after an interface action asked by ClawBot (lib/interfaceActions.ts)
+  const selectionModeRef = useRef(selectionMode);
+  const robotUrlRef = useRef(robotUrl);
+  useLayoutEffect(() => {
+    selectionModeRef.current = selectionMode;
+    robotUrlRef.current = robotUrl;
+  }, [selectionMode, robotUrl]);
   // interactive tutorial: null when closed, otherwise the run number (a replay starts again from the introduction)
   const [tutorialRun, setTutorialRun] = useState<number | null>(null);
   const startTutorial = useCallback(() => setTutorialRun((n) => (n ?? 0) + 1), []);
@@ -133,6 +143,40 @@ export default function App() {
   // first visit: offered once, after the story presentation when it is on screen
   useEffect(() => scheduleFirstVisit(startTutorial), [startTutorial]);
 
+  /**
+   * ClawBot's interface actions go through the same handlers as the interface's own controls: the theme toggle, the
+   * settings selector and sandbox field, the « ? » button. No second state: the observed state is read from them.
+   * Tutorial and story launchers are added here when this build of the interface has them (restartTutorial,
+   * restartStory); without them the action is reported as unavailable and ClawBot says so.
+   */
+  const interfaceHost = useMemo<InterfaceHost>(
+    () => ({
+      // same as the « ? » button (no-op when the documentation is already open)
+      openDocs: () => {
+        const dialog = docRef.current;
+        if (dialog && !dialog.open) dialog.showModal();
+      },
+      setTheme,
+      setSelectionMode,
+      setRobotUrl,
+      // this build has both launchers: the tutorial and the story, restarted from the beginning
+      restartTutorial: () => {
+        startTutorial();
+        return true;
+      },
+      restartStory: () => {
+        replayStory();
+        return true;
+      },
+      readState: () => ({
+        docs_open: docRef.current?.open ?? false,
+        theme: document.documentElement.dataset.theme,
+        selection_mode: selectionModeRef.current,
+        robot_url: robotUrlRef.current,
+      }),
+    }),
+    [replayStory, startTutorial],
+  );
   // the agent server knows its sandbox address and the loadable scenarios
   useEffect(() => {
     fetch("/health")
@@ -338,6 +382,17 @@ export default function App() {
           text: final.verification ?? "Commande arrêtée à votre demande." }));
         return;
       }
+      const iface = final.interface;
+      if (iface && "id" in iface && !iface.confirm && !final.question) {
+        // interface action: run by the interface itself, confirmed only once the server has its report
+        const done = await runInterfaceAction(iface, interfaceHost);
+        patch((m) => ({ ...m, live: false, at: Date.now(), kind: done.ok ? "ok" : "bad", text: done.text }));
+        return;
+      }
+      const confirm: PendingConfirmation | undefined =
+        iface && "id" in iface && iface.confirm && typeof iface.args.url === "string"
+          ? { id: iface.id, url: iface.args.url, state: "pending" }
+          : undefined;
       // display command: applied to the dashboard first, then confirmed from the state it really produced
       const shown = final.ui && !final.question ? applyDisplay(final.ui, "agent") : null;
       patch((m) => ({
@@ -348,6 +403,7 @@ export default function App() {
         choices: final.question ? final.choices : undefined,
         options: final.question ? final.options : undefined,
         selection: final.question ? final.selection : undefined,
+        confirm,
         kind: final.error ? "bad" : final.question ? "ask" : shown ? (shown.ok ? "ok" : "bad") : final.ok ? "ok" : "bad",
         text:
           final.error ??
@@ -361,7 +417,42 @@ export default function App() {
     } finally {
       setActive((n) => n - 1);
     }
-  }, [applyDisplay]);
+  }, [applyDisplay, interfaceHost]);
+
+  /**
+   * Operator's answer on a confirmation card (new sandbox address). Confirmed: the server validates the address
+   * again, the interface applies it through the settings' own setter and reports it; only then is it confirmed.
+   */
+  const answerConfirmation = useCallback(
+    async (messageId: number, decision: "confirm" | "cancel") => {
+      const card = messagesRef.current.find((m) => m.id === messageId)?.confirm;
+      if (!card || card.state !== "pending") return;
+      const setCard = (state: PendingConfirmation["state"]) =>
+        setMessages((prev) => prev.map((m) => (m.id === messageId && m.confirm ? { ...m, confirm: { ...m.confirm, state } } : m)));
+      const say = (kind: ChatMessage["kind"], text: string) =>
+        setMessages((prev) => [...prev, { id: nextMessageId++, role: "agent", kind, text, at: Date.now() }]);
+      setCard("sending");
+      setMessages((prev) => [
+        ...prev,
+        { id: nextMessageId++, role: "user", text: decision === "confirm" ? "Oui, applique cette adresse." : "Non, annule." },
+      ]);
+      try {
+        const answer = await confirmInterfaceAction(card.id, decision);
+        if (answer.status === "ready" && answer.action) {
+          const done = await runInterfaceAction(answer.action, interfaceHost);
+          setCard(done.ok ? "confirmed" : "failed");
+          say(done.ok ? "ok" : "bad", done.text);
+        } else {
+          setCard(answer.status === "cancelled" ? "cancelled" : "failed");
+          say(answer.status === "cancelled" ? "info" : "bad", answer.text ?? "Rien n'a été changé.");
+        }
+      } catch (err) {
+        setCard("failed");
+        say("bad", `La réponse n'a pas pu être transmise (${(err as Error).message}) : l'adresse de la sandbox reste inchangée.`);
+      }
+    },
+    [interfaceHost],
+  );
 
   /**
    * Stop button: stops every command started from this window that is still queued or running, each by its own
@@ -395,9 +486,11 @@ export default function App() {
   const send = useCallback(
     (text: string, selection?: string[]) => {
       setMessages((prev) => [...prev, { id: nextMessageId++, role: "user", text }]);
-      return stream("/run", runRequest(text, robotUrl, selectionMode, selection));
+      // sandbox offline: ClawBot can still check it or change its address, but launches no mission
+      const body = { ...runRequest(text, robotUrl, selectionMode, selection), ...(connected ? {} : { interface_only: true }) };
+      return stream("/run", body);
     },
-    [robotUrl, selectionMode, stream],
+    [robotUrl, selectionMode, stream, connected],
   );
 
   /** Confirmed selection cards: the question keeps the choice, the agent resumes with the real identifiers. */
@@ -454,7 +547,7 @@ export default function App() {
           >
             <SettingsIcon />
           </button>
-          <InfoTip />
+          <InfoTip dialogRef={docRef} />
           <button
             className="iconbtn"
             onClick={() => setTheme(theme === "light" ? "dark" : "light")}
@@ -480,8 +573,10 @@ export default function App() {
           messages={messages}
           busy={busy}
           online={connected}
+          checking={linkChecking}
           onSend={send}
           onSelect={select}
+          onConfirm={answerConfirmation}
           stoppable={stoppable}
           stopping={stopping}
           onStop={stop}

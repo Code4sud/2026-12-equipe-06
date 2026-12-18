@@ -10,6 +10,9 @@
  * Each step answers, in a few short lines: what it is for (lead), where it is (where + the spotlight), how to use
  * it (how, numbered when it is a sequence of actions), a concrete example, and when it helps (when).
  *
+ * `ask` lists requests ClawBot understands in the conversation for the same feature (display commands, scenarios
+ * and the interface actions: documentation, theme, sandbox status and address, selection mode).
+ *
  * The documentation and the settings are real windows: their steps carry a scene, and the tutorial opens the
  * window through its own button when the first of them is entered (see lib/tutorial.ts).
  */
@@ -35,6 +38,8 @@ export interface StepContent {
   numbered?: boolean;
   /** a concrete case */
   example?: ReactNode;
+  /** the same thing asked to ClawBot in the conversation: requests it really understands */
+  ask?: string[];
   /** when it is useful */
   when?: ReactNode;
   /** a small illustration of the execution follow-up, shown before the first instruction */
@@ -68,8 +73,7 @@ export const TOUR_OUTRO = {
   title: "Vous êtes prêt à piloter ClawBot !",
   text: "Donnez votre première instruction et laissez ClawBot s'occuper du reste.",
   tips: [
-    { label: "Revoir ce guide", text: "Paramètres → Tutoriel de ClawBot → Recommencer le tutoriel." },
-    { label: "Approfondir", text: "le bouton ? de l'en-tête ouvre la documentation." },
+    { label: "Un doute ?", text: "demandez à ClawBot dans la conversation, ou ouvrez la documentation avec le bouton ?." },
   ],
   finish: "Terminer",
 };
@@ -123,7 +127,8 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
                 <b>L'en-tête</b> : état de la connexion, paramètres, documentation et thème.
               </>,
             ],
-            when: "Les prochaines étapes vous montrent chaque zone. Une zone absente de votre écran est simplement passée.",
+            when: "Beaucoup de réglages se font aussi en le demandant à ClawBot : chaque étape vous donne la phrase à écrire.",
+            ask: ["Passe en mode sombre"],
           },
         },
       ],
@@ -146,11 +151,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
                 <span className="tour__dot tour__dot--bad" /> <b>Hors ligne</b> : le champ de saisie est désactivé.
               </>,
             ],
-            when: (
-              <>
-                Hors ligne ? Vérifiez l'adresse de la sandbox dans <b>Paramètres → Sandbox</b>.
-              </>
-            ),
+            ask: ["La sandbox est-elle connectée ?"],
           },
         },
       ],
@@ -206,6 +207,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
               </>
             ),
             when: "Pour une première prise en main, ou pour repartir d'une scène propre avant un essai.",
+            ask: ["Charge le scénario S1"],
           },
         },
       ],
@@ -300,29 +302,19 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
             where: "À côté de la conversation",
             lead: "Les caméras permettent à ClawBot de repérer les objets et de suivre chaque geste du bras.",
             how: [...cameras.map((id) => CAMERA_TEXT[id]), "Touchez une vue pour l'afficher en grand."],
-            example: (
-              <>
-                <q>Affiche la caméra pince</q> ou <q>Masque la caméra pince</q>, directement dans la conversation.
-              </>
-            ),
             when: "Pour suivre une manipulation en direct ou contrôler la scène vous-même.",
+            ask: ["Affiche la caméra pince", "Masque la caméra pince"],
           },
         },
         {
-          targets: ["settings"],
+          targets: ["composer"],
           content: {
             icon: "eye",
             title: "Les caméras",
             where: "Masquées pour l'instant",
             lead: "Aucune caméra n'est affichée : votre disposition les masque, ou la sandbox ne les transmet pas encore.",
-            how: [
-              <>
-                Paramètres → <b>Disposition</b> : choisissez une disposition avec caméras.
-              </>,
-              <>
-                Ou demandez à ClawBot : <q>Affiche les caméras</q>.
-              </>,
-            ],
+            when: "Les caméras montrent la scène en direct : cubes, plateaux et ce que tient la pince.",
+            ask: ["Affiche les caméras"],
           },
         },
       ],
@@ -354,6 +346,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
             ],
             example: "Après « Range les cubes selon leur couleur », la jauge de rangement montre ce qu'il reste à faire.",
             when: "Pour suivre l'avancement d'un rangement ou vérifier ce que ClawBot a détecté.",
+            ask: ["Masque les statistiques"],
           },
         },
         {
@@ -365,23 +358,18 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
             lead: "Les statistiques sont repliées : cet onglet les ouvre à côté des caméras, et les replie.",
             how: ["Rangement, objets détectés, état du robot et consommation de l'agent."],
             when: "Pour suivre l'avancement d'un rangement ou vérifier ce que ClawBot a détecté.",
+            ask: ["Affiche les statistiques"],
           },
         },
         {
-          targets: ["settings"],
+          targets: ["composer"],
           content: {
             icon: "layers",
             title: "Les statistiques",
             where: "Masquées pour l'instant",
             lead: "Les statistiques apparaissent dès que ClawBot a des données sur la scène, si votre disposition les inclut.",
-            how: [
-              <>
-                Paramètres → <b>Disposition</b> : <q>{layoutLabel("full")}</q>.
-              </>,
-              <>
-                Ou demandez à ClawBot : <q>Affiche les statistiques</q>.
-              </>,
-            ],
+            when: "Elles résument le rangement, les objets détectés, l'état du robot et la consommation de l'agent.",
+            ask: ["Affiche les statistiques"],
           },
         },
       ],
@@ -400,6 +388,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
             where: "En haut à droite, le bouton ?",
             lead: "Le bouton ? ouvre la documentation de ClawBot : comment il passe de votre consigne aux gestes du bras.",
             how: ["Touchez ? vous-même, ou le bouton ci-dessous : nous en faisons le tour ensemble."],
+            ask: ["Ouvre la documentation"],
             action: "Ouvrir la documentation",
             skip: "Passer cette visite",
           },
@@ -523,6 +512,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
               </>,
             ],
             when: "Quand l'en-tête affiche Hors ligne, ou pour passer sur une autre sandbox.",
+            ask: ["Change l'adresse de la sandbox pour https://…", "Quel est le statut de la sandbox ?"],
           },
         },
       ],
@@ -550,6 +540,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
               </>,
             ],
             when: "Une zone sans données (aucune image reçue, aucune statistique) reste masquée, même si la disposition la prévoit.",
+            ask: ["Affiche uniquement le chatbot", "Affiche les caméras et les statistiques"],
           },
         },
       ],
@@ -612,6 +603,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
               </>
             ),
             when: `${manual?.label} pour garder la main, ${bypass?.label} pour enchaîner sans interruption.`,
+            ask: ["Active le Bypass All", "Remets la sélection manuelle"],
           },
         },
       ],
@@ -656,22 +648,7 @@ export function tourSteps({ cameras }: TourContext): StepDefinition<StepContent>
               </>,
             ],
             when: "Pour présenter le projet à quelqu'un, avant de lui montrer ce tutoriel.",
-          },
-        },
-      ],
-    },
-    {
-      id: "settings-tutorial",
-      scene: SETTINGS_SCENE,
-      variants: [
-        {
-          targets: ["settings-tutorial"],
-          content: {
-            icon: "replay",
-            title: "Revoir ce tutoriel",
-            where: "Paramètres → Tutoriel de ClawBot",
-            lead: "Recommencer le tutoriel le relance depuis le début, sans toucher à vos réglages.",
-            when: "Pour retrouver un outil, ou pour montrer ClawBot à quelqu'un.",
+            ask: ["Relance la présentation de ClawBot"],
           },
         },
       ],

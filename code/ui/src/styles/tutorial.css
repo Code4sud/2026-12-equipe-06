@@ -542,3 +542,36 @@
   .tour__example { font-size: 12px; }
   .tour__tips { font-size: 12.5px; }
 }
+
+/* ---------- the same thing, asked to ClawBot ---------- */
+
+.tour__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-m);
+  font-size: 12.5px;
+}
+.tour__ask-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tour__ask-head svg { width: 13px; height: 13px; color: var(--accent); }
+.tour__ask-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tour__ask-item {
+  quotes: "«\00a0" "\00a0»";
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  line-height: 1.5;
+}

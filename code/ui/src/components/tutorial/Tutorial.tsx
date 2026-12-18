@@ -476,6 +476,21 @@ function Spotlight({ index, step, current, total, last, onNext, onSkip, onMissin
                 <span>{content.example}</span>
               </p>
             )}
+            {content.ask && content.ask.length > 0 && (
+              <div className="tour__ask">
+                <span className="tour__ask-head">
+                  <TourIcon name="chat" />
+                  Ou demandez à ClawBot
+                </span>
+                <span className="tour__ask-list">
+                  {content.ask.map((text) => (
+                    <q key={text} className="tour__ask-item">
+                      {text}
+                    </q>
+                  ))}
+                </span>
+              </div>
+            )}
             {content.when && (
               <p className="tour__when">
                 <StatIcon name="clock" className="tour__when-icon" />

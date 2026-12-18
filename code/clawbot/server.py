@@ -19,6 +19,13 @@
                         une exécution déjà terminée n'est pas touchée et le dit (status "completed" ou "failed")
   POST /transcribe      audio/wav body (PCM) -> {"text"}: chat dictation with Qwen3-ASR-1.7B on Oreus
                         (clawbot/transcription.py); the Oreus key never leaves the server
+  POST /sandbox/check   {"url"} -> {"ok", "url"?, "error"?}: the sandbox security policy (sandbox_policy.py) applied to
+                        an address typed in the settings window, before the interface uses it
+  POST /interface-actions/{id}/confirm {"decision": "confirm" | "cancel"} -> operator's answer to a sensitive
+                        interface action (sandbox address): {"status", "action"?, "args"?, "text"?}
+  POST /interface-actions/{id}/ack {"ok", "state"?, "error"?} -> the interface reports what it really did for an
+                        interface action; the server answers the confirmation text {"ok", "text"}
+                        (clawbot/interface_actions.py, docs in clawbot/INTERFACE_ACTIONS.md)
 Les relais lisent chaque ressource au plus une fois par seconde, quel que soit le nombre de clients (Relay).
   GET  /                -> l'interface construite par Vite (code/ui/dist)
 
@@ -50,11 +57,13 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel
 
-from . import commands, transcription
+from . import commands, interface_actions, transcription
 from .cancel import CancelToken
 from .challenges import autonomie
 from .challenges.manipulation import Ambiguity
 from .config import Config
+from .interface_actions import ActionBroker, ActionRefused, AckRequest, Call, Clarify, ConfirmRequest, Refusal
+from .sandbox_policy import SandboxPolicy, SandboxURLError, guarded_session
 from .scenarios import LOADABLE, SCENARIOS
 from .session import Session
 
@@ -127,6 +136,10 @@ class Execution:
         return True
 
 
+class SandboxCheck(BaseModel):
+    url: str
+
+
 class RunRequest(BaseModel):
     instruction: str
     robot_url: str | None = None
@@ -136,6 +149,8 @@ class RunRequest(BaseModel):
     selection_mode: Literal["manual", "bypass"] = "manual"
     # answer to a clarification: real identifiers of the objects chosen on the selection cards (instruction = labels)
     selection: list[str] | None = None
+    # the interface sees the sandbox offline: interface requests, display commands and rules only, never a mission
+    interface_only: bool = False
 
 
 def to_entry(e: dict) -> dict:
@@ -209,12 +224,18 @@ def render_depth_png(raw: bytes) -> bytes:
     return buf.getvalue()
 
 
-def sandbox(robot_url: str) -> str:
-    """Adresse de sandbox fournie par le navigateur : http(s) uniquement, les relais n'appellent que des chemins fixes.
-    shortcut: toute machine joignable depuis le serveur est acceptée ; restreindre à une liste si l'interface est publique."""
-    if urlparse(robot_url).scheme not in ("http", "https"):
-        raise HTTPException(400, "adresse de sandbox invalide")
-    return robot_url.rstrip("/")
+def sandbox(robot_url: str, policy: SandboxPolicy | None = None) -> str:
+    """Adresse de sandbox fournie par le navigateur, validée par la politique de sécurité (sandbox_policy.py) : https
+    public sur 443, ou machine autorisée par la configuration du serveur ; jamais une adresse interne ou de métadonnées.
+    Les relais n'appellent que des chemins fixes."""
+    if policy is None:
+        if urlparse(robot_url).scheme not in ("http", "https"):
+            raise HTTPException(400, "adresse de sandbox invalide")
+        return robot_url.rstrip("/")
+    try:
+        return policy.check(robot_url).url
+    except SandboxURLError as e:
+        raise HTTPException(400, f"adresse de sandbox refusée : {e}") from None
 
 
 class Relay:
@@ -223,8 +244,10 @@ class Relay:
     Une ressource n'est redemandée à la sandbox que si sa dernière copie a plus de max_age secondes ; les clients qui
     arrivent pendant une lecture attendent celle-ci au lieu d'en lancer une autre."""
 
-    def __init__(self, max_age: float = 1.0):
+    def __init__(self, max_age: float = 1.0, http=None):
         self.max_age = max_age
+        # guarded_session() in the server: no redirect, peer address checked at connection time
+        self.http = http or requests
         self._guard = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._cache: dict[str, tuple[float, int, bytes, str]] = {}
@@ -236,7 +259,9 @@ class Relay:
             hit = self._cache.get(url)
             if hit is None or time.time() - hit[0] > self.max_age:
                 try:
-                    r = requests.get(url, timeout=20)
+                    r = self.http.get(url, timeout=20, allow_redirects=False)
+                    if 300 <= r.status_code < 400:
+                        raise RuntimeError("redirection refusée")
                     r.raise_for_status()
                     body, ctype = (render(r.content), "image/png") if render else \
                         (r.content, r.headers.get("content-type", "application/octet-stream"))
@@ -248,16 +273,22 @@ class Relay:
         return Response(body, status_code=status, media_type=ctype, headers={"Cache-Control": "no-store"})
 
 
-def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> FastAPI:
+def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0, resolver=None,
+               llm_post=None, sandbox_http=None) -> FastAPI:
     """dry_run : missions jouées sur une scène simulée (dryrun.py), sans jamais appeler la sandbox.
-    cancel_wait : secondes pendant lesquelles POST /runs/{id}/cancel attend que la mission ait réellement cessé."""
+    cancel_wait : secondes pendant lesquelles POST /runs/{id}/cancel attend que la mission ait réellement cessé.
+    resolver, llm_post, sandbox_http : résolution DNS, appel Oreus et client HTTP de la sandbox (tests hors ligne)."""
     app = FastAPI(title="ClawBot")
+    policy = SandboxPolicy.from_config(cfg, resolver=resolver)
+    # relays and status check: no redirect, and the address really reached is checked again (DNS rebinding)
+    sandbox_http = sandbox_http or guarded_session(policy.ip_allowed)
+    broker = ActionBroker()  # interface actions waiting for the operator's confirmation or the interface's report
     sim = {}
     if dry_run:
         import random
         from . import dryrun
         sim = {"scene": dryrun.random_scene(random.Random(0), orphan=True), "rng": random.Random(0)}
-    relay = Relay()
+    relay = Relay(http=sandbox_http)
     session = Session()  # règles annoncées et question en attente, communes à tous les clients (un seul bras)
     current = {"sid": None}  # dernier scénario chargé, pour « recharge le scénario »
     # un seul bras : les missions passent une par une, dans l'ordre d'arrivée, par un fil d'exécution unique
@@ -286,17 +317,20 @@ def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> 
     threading.Thread(target=worker, daemon=True, name="clawbot-missions").start()
 
     def reply(text: str, ok: bool = True, question: str | None = None, ui: dict | None = None,
-              detail: str | None = None) -> StreamingResponse:
+              detail: str | None = None, choices: list[str] | None = None, interface: dict | None = None,
+              usage: dict | None = None) -> StreamingResponse:
         """Réponse immédiate, sans mission (commande de l'interface ou question) : même flux NDJSON qu'une mission."""
-        lines = [{"type": "log", "entry": {"ts": round(time.time(), 2), "event": "intent", "detail": detail or text}},
+        lines = [{"type": "log", "entry": {"ts": round(time.time(), 2), "event": "intent", "detail": detail or text,
+                                           **(usage or {})}},
                  {"type": "result", "ok": ok, "question": question, "verification": text, "steps": [], "log": [],
-                  **({"ui": ui} if ui else {})}]
+                  **({"choices": choices} if choices else {}), **({"ui": ui} if ui else {}),
+                  **({"interface": interface} if interface else {})}]
         return StreamingResponse((json.dumps(x, ensure_ascii=False) + "\n" for x in lines),
                                  media_type="application/x-ndjson")
 
     def stream(robot_url: str | None, **mission) -> StreamingResponse:
         """Met la mission dans la file du bras et suit son déroulement ; si le bras travaille, elle attend son tour."""
-        run_cfg = dataclasses.replace(cfg, api_url=(robot_url or cfg.api_url).rstrip("/"))
+        run_cfg = dataclasses.replace(cfg, api_url=sandbox(robot_url or cfg.api_url, policy))
         exe = Execution()
         register(exe)
         exe.emit(exe.status_line())
@@ -391,9 +425,19 @@ def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> 
         """Commande immédiate (caméras, règles, question) ou mission du bras (mise en file si le bras travaille)."""
         if req.scenario and req.scenario not in LOADABLE:
             raise HTTPException(404, "scénario inconnu")
+        offline = ("La sandbox est hors ligne : je ne lance aucune mission du bras. Je peux vérifier la sandbox "
+                   "(« Quel est le statut de la sandbox ? ») ou changer son adresse.")
+        if req.interface_only and (req.selection or req.scenario):
+            return reply(offline, ok=False, detail="sandbox hors ligne : mission non lancée")
         if req.selection:  # answer to the agent's selection cards: always the pending instruction, never a command
             return stream(req.robot_url, consigne=req.instruction, sid=None, seed=req.seed,
                           selection_mode=req.selection_mode, selection=req.selection[:20])
+        if not req.scenario:  # documentation, theme, Bypass All, sandbox, tutorial, story (interface_actions.py)
+            outcome, usage = interface_actions.recognize(req.instruction), {}
+            if outcome is None and cfg.oreus_api_key and interface_actions.mentions_interface(req.instruction):
+                outcome, usage = interface_actions.llm_select(cfg, req.instruction, post=llm_post)
+            if outcome is not None:
+                return interface(outcome, req, usage)
         cmd = None if req.scenario else commands.parse(req.instruction, LOADABLE, current["sid"])
         if cmd is None and not req.scenario:
             try:  # retenir, oublier, rappeler des règles : tout de suite, sans attendre le bras
@@ -403,6 +447,8 @@ def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> 
             if memo and memo["action"] in autonomie.MEMORY:
                 text = autonomie.remember(memo, session)
                 return reply(text, detail=f"mémoire des règles : {autonomie.describe_goal(memo)}")
+        if req.interface_only and (cmd is None or cmd["cmd"] == "scenario"):
+            return reply(offline, ok=False, detail="sandbox hors ligne : mission non lancée")
         if cmd is None:
             return stream(req.robot_url, consigne=req.instruction, sid=req.scenario, seed=req.seed,
                           selection_mode=req.selection_mode)
@@ -413,6 +459,87 @@ def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> 
             text = describe_display(cmd)
             return reply(text, ui=ui, detail=f"commande d'affichage : {ui}")
         return stream(req.robot_url, consigne=None, sid=cmd["id"], seed=req.seed)  # charger un scénario
+
+    def interface(outcome, req: RunRequest, usage: dict) -> StreamingResponse:
+        """An interface request: a question, a refusal, or one action of the allow-list, validated here."""
+        if isinstance(outcome, Clarify):
+            return reply(outcome.question, ok=False, question=outcome.question, choices=outcome.choices,
+                         detail="action d'interface : demande à préciser", usage=usage)
+        if isinstance(outcome, Refusal):
+            return reply(outcome.text, ok=False, detail="action d'interface : aucune", usage=usage)
+        try:
+            call = interface_actions.validate_call(outcome.action, outcome.args, req.instruction, policy)
+        except ActionRefused as e:
+            return reply(f"Je ne peux pas faire cela : {e}. Rien n'a été changé.", ok=False,
+                         detail=f"action d'interface refusée ({outcome.action if isinstance(outcome, Call) else '?'})",
+                         usage=usage)
+        detail = f"action d'interface : {call.action}"
+        if call.action == "sandbox.status":
+            return status_stream(req.robot_url or cfg.api_url, usage)
+        pending = broker.issue(call)
+        out = {"id": pending.id, "action": call.action, "args": call.args}
+        if pending.state == "awaiting_confirmation":
+            question = (f"Je vais remplacer l'adresse de la sandbox par {call.args['url']} (adresse vérifiée par le "
+                        "serveur). Confirmez-vous ce changement ?")
+            return reply(question, ok=False, question=question, detail=detail, usage=usage,
+                         interface={**out, "confirm": True})
+        return reply("Je le fais dans l'interface…", detail=detail, usage=usage, interface=out)
+
+    def status_stream(robot_url: str, usage: dict) -> StreamingResponse:
+        """sandbox.status: « vérification en cours » at once, then the real result of the check."""
+        def lines():
+            yield json.dumps({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "intent",
+                                                       "detail": "action d'interface : sandbox.status", **usage}},
+                             ensure_ascii=False) + "\n"
+            yield json.dumps({"type": "log", "entry": {"ts": round(time.time(), 2), "event": "verification",
+                                                       "detail": "Vérification de la sandbox en cours…"}},
+                             ensure_ascii=False) + "\n"
+            result = interface_actions.check_sandbox(robot_url, policy, sandbox_http, dry_run=dry_run)
+            text = interface_actions.status_text(result)
+            yield json.dumps({"type": "result", "ok": result["status"] == "available", "question": None,
+                              "verification": text, "steps": [], "log": [],
+                              "interface": {"action": "sandbox.status", "result": result}},
+                             ensure_ascii=False) + "\n"
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    @app.post("/interface-actions/{action_id}/confirm")
+    def confirm_action(action_id: str, req: ConfirmRequest):
+        """Operator's explicit answer to a sensitive action. Confirmed: the address is validated again and handed to
+        the interface (still to be acknowledged); cancelled or expired: nothing changes."""
+        def revalidate(call: Call) -> Call:
+            return interface_actions.validate_call(call.action, call.args, call.args.get("url", ""), policy)
+        try:
+            pending, error = broker.confirm(action_id, req.decision, revalidate)
+        except KeyError:
+            raise HTTPException(404, "action inconnue") from None
+        if error:
+            return {"status": pending.state, "text": error}
+        if pending.state == "cancelled":
+            return {"status": "cancelled", "text": "Changement annulé : l'adresse de la sandbox reste inchangée."}
+        return {"status": "ready", "id": pending.id, "action": pending.call.action, "args": pending.call.args}
+
+    @app.post("/interface-actions/{action_id}/ack")
+    def ack_action(action_id: str, req: AckRequest):
+        """The interface reports what it really did: the confirmation is written from that report only."""
+        try:
+            state = req.clean_state()
+        except ValueError:
+            raise HTTPException(422, "état inattendu") from None
+        try:
+            ok, text = broker.ack(action_id, req.ok, state, req.error)
+        except KeyError:
+            raise HTTPException(404, "action inconnue") from None
+        except PermissionError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"ok": ok, "text": text}
+
+    @app.post("/sandbox/check")
+    def sandbox_check(req: SandboxCheck):
+        """Settings window: the same policy as everywhere else, before the interface uses a typed address."""
+        try:
+            return {"ok": True, "url": policy.check(req.url).url}
+        except SandboxURLError as e:
+            return {"ok": False, "error": f"Adresse refusée : {e}."}
 
     def simulate(run_cfg: Config, on_event, consigne=None, sid=None, seed=None, selection_mode="manual",
                  selection=None, cancel: CancelToken | None = None) -> dict:
@@ -455,7 +582,7 @@ def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> 
     def robot_state(robot_url: str):  # la sandbox répond parfois en plusieurs secondes : relais partagé
         if dry_run:
             return {"so101f": {"status": {"connected": True, "mode": "simulation"}, "move": {"data": {"moving": False}}}}
-        return relay.get(f"{sandbox(robot_url)}/state/robot")
+        return relay.get(f"{sandbox(robot_url, policy)}/state/robot")
 
     @app.get("/camera/{name}")
     def camera(name: str, robot_url: str):
@@ -468,13 +595,13 @@ def create_app(cfg: Config, dry_run: bool = False, cancel_wait: float = 3.0) -> 
             live = sim.get("ctx")
             return Response(dryrun.render(live.sim if live else sim["scene"]), media_type="image/png",
                             headers={"Cache-Control": "no-store"})
-        return relay.get(f"{sandbox(robot_url)}/image/{name}/rgb")
+        return relay.get(f"{sandbox(robot_url, policy)}/image/{name}/rgb")
 
     @app.get("/depth-preview")
     def depth_preview(robot_url: str):
         if dry_run:
             raise HTTPException(404, "pas de profondeur en simulation")
-        return relay.get(f"{sandbox(robot_url)}/image/top/depth", render=render_depth_png)
+        return relay.get(f"{sandbox(robot_url, policy)}/image/top/depth", render=render_depth_png)
 
     @app.get("/{path:path}")
     def ui(path: str):

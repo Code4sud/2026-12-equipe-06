@@ -60,6 +60,14 @@ ClawBot inverse la logique : **on lui donne un objectif, il trouve seul comment 
 | ![](captures/clawbot-question.jpg) | ![](captures/clawbot-plan.jpg) | ![](captures/clawbot-controle.jpg) |
 | Un cube n'a pas de plateau : plutôt que de deviner, l'agent pose la question. | La réponse complète la consigne ; l'agent détaille chaque geste avant de bouger. | Caméra de pince avant chaque dépôt, puis contrôle final de toute la scène. |
 
+Dans le champ de saisie, ↑ et ↓ rappellent les consignes déjà envoyées, comme dans un terminal : la consigne
+rappelée se modifie avant d'être renvoyée avec Entrée, et ↓ après la plus récente rend le texte en cours de saisie.
+L'historique (50 consignes, sans doublon ni texte ressemblant à une clé) est gardé par le navigateur.
+Au survol d'une réponse de ClawBot (toujours visible sur écran tactile), une ligne discrète donne l'heure de la
+réponse, les tokens Oreus réellement consommés (entrée et sortie), puis le coût en euros et l'énergie en Wh,
+signalés comme estimations et calculés comme dans le panneau Statistiques. Sans usage rapporté par Oreus, la ligne
+affiche « non disponible ».
+
 ### 👁️ Ce que voit le robot (essai réel sur la sandbox iQANTO)
 
 > **Vous :** « Dépose le grand cube jaune sur le plateau de droite. »

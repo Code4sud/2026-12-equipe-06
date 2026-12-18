@@ -121,6 +121,7 @@ def test_api_waits_out_network_outage(monkeypatch, tmp_path):
     from clawbot import api as api_mod
     monkeypatch.setattr(api_mod.time, "sleep", lambda s: None)
     client = api_mod.RobotAPI("http://x", net_patience=1e9)
+    monkeypatch.setattr(client, "sleep", lambda s: None)  # attentes interruptibles (jeton d'annulation)
     calls = {"n": 0}
 
     class Ok:
@@ -159,6 +160,10 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
         return "".join([c if isinstance(c, str) else c.decode() async for c in resp.body_iterator])
     resp = route["/run"](RunRequest(instruction="Dépose le cube bleu sur le plateau bleu."))
     lines = [_json.loads(l) for l in asyncio.run(body(resp)).splitlines()]
+    # chaque mission annonce d'abord son identifiant et son état (arrêt : POST /runs/{run_id}/cancel)
+    assert [(l["type"], l["status"]) for l in lines if l["type"] == "status"] == [("status", "pending"), ("status", "running")]
+    assert lines[-1]["status"] == "completed" and lines[-1]["run_id"] == lines[0]["run_id"]
+    lines = [l for l in lines if l["type"] != "status"]
     assert [l["type"] for l in lines] == ["log", "log", "result"]
     assert lines[0]["entry"] == {"ts": 1.0, "event": "reasoning", "detail": "Je replie le bras."}
     assert lines[1]["entry"]["detail"] == "APIError: coupure"  # seule la dernière ligne de la trace
@@ -166,23 +171,16 @@ def test_server_streams_reasoning_then_result(monkeypatch, tmp_path):
     with pytest.raises(HTTPException):
         route["/run"](RunRequest(instruction="x", scenario="S99"))
     # commandes : caméra sans mission, scénario = chargement sans consigne
-    lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Masque la caméra pince")))).splitlines()]
-    assert lines[-1]["ui"] == {"cameras": ["gripper"], "show": False} and lines[-1]["ok"]
-    # statistics: a frontend state change, answered for the layout the dashboard reports
-    def stats(text, **display):
-        req = RunRequest(instruction=text, display=display or None)
-        return [_json.loads(l) for l in asyncio.run(body(route["/run"](req))).splitlines()][-1]
-    last = stats("Affiche les statistiques", cameras=True, stats=True)
-    assert last["ui"] == {"stats": True} and "J’ouvre le panneau" in last["verification"]
-    last = stats("Hide the stats panel", cameras=True, stats=True)
-    assert last["ui"] == {"stats": False} and "Je ferme le panneau" in last["verification"]
-    last = stats("Show the statistics", cameras=False, stats=True)
-    assert last["ui"] == {"stats": True} and "déjà affichées" in last["verification"]
-    last = stats("Masque les stats", cameras=False, stats=True)
-    assert last["ui"] == {"stats": False} and "aucune caméra" in last["verification"]
-    last = stats("Display the stats", cameras=False, stats=False)
-    assert "aucune statistique à afficher" in last["verification"]
-    assert stats("Display the stats")["ui"] == {"stats": True}  # older client, no layout sent
+    # display commands: no mission, the request goes to the UI, which applies it and confirms what changed
+    def shown(text):
+        lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction=text)))).splitlines()]
+        assert lines[-1]["ok"] and lines[-1]["question"] is None
+        return lines[-1]
+    assert shown("Masque la caméra pince")["ui"] == {"feeds": {"names": ["gripper"], "show": False}}
+    assert shown("Affiche les caméras et les statistiques")["ui"] == {"cameras": True, "stats": True}
+    assert shown("Hide the stats panel")["ui"] == {"stats": False}
+    last = shown("Affiche uniquement le chatbot")
+    assert last["ui"] == {"cameras": False, "stats": False} and "caméras masquées" in last["verification"]
     lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Charge le scénario S3")))).splitlines()]
     assert "Scénario S3 chargé" in lines[-1]["verification"]
     lines = [_json.loads(l) for l in asyncio.run(body(route["/run"](RunRequest(instruction="Charge le scénario S5")))).splitlines()]
@@ -302,12 +300,13 @@ def test_relay_fetches_once_for_many_clients(monkeypatch):
     calls = []
 
     class R:
-        content, headers = b"png", {"content-type": "image/png"}
+        content, headers, status_code = b"png", {"content-type": "image/png"}, 200
 
         def raise_for_status(self):
             pass
 
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, **kw):
+        assert kw == {"allow_redirects": False}  # a redirect is never followed by the relays
         calls.append(url)
         import time as _t
         _t.sleep(0.05)
@@ -328,20 +327,43 @@ def test_agent_commands():
     assert parse("Passe au scénario 2", sc) == {"cmd": "scenario", "id": "S2"}
     assert parse("Recharge le scénario", sc, current="S1") == {"cmd": "scenario", "id": "S1"}
     assert parse("Charge le scénario 9", sc)["cmd"] == "question"
-    assert parse("Affiche la caméra top", sc) == {"cmd": "camera", "cameras": ["top"], "show": True}
-    assert parse("Cache le flux de profondeur", sc) == {"cmd": "camera", "cameras": ["depth"], "show": False}
-    assert parse("Masque toutes les caméras", sc) == {"cmd": "camera", "cameras": ["all"], "show": False}
-    # statistics panel, in French and English, told apart from the cameras
+    def d(cameras=None, stats=None, feeds=None):
+        return {"cmd": "display", "cameras": cameras, "stats": stats, "feeds": feeds}
+    assert parse("Affiche la caméra top", sc) == d(feeds={"names": ["top"], "show": True})
+    assert parse("Cache le flux de profondeur", sc) == d(feeds={"names": ["depth"], "show": False})
+    assert parse("Masque toutes les caméras", sc) == d(cameras=False)
+    assert parse("Affiche toutes les caméras", sc) == d(cameras=True, feeds={"names": ["all"], "show": True})
+    assert parse("Masque la caméra pince", sc) == d(feeds={"names": ["gripper"], "show": False})
+    assert parse("Hide the camera", sc) == d(cameras=False)
+    # statistics, in French and English, told apart from the cameras
     for show in ("Affiche les statistiques", "Montre-moi les stats", "Réaffiche la télémétrie", "Show the statistics.",
-                 "Display the stats.", "Show the stats panel.", "Show me the stats again."):
-        assert parse(show, sc) == {"cmd": "stats", "show": True}, show
+                 "Display the stats.", "Show the stats panel.", "Show me the stats again.", "Réaffiche les statistiques."):
+        assert parse(show, sc) == d(stats=True), show
     for hide in ("Masque les statistiques", "Ferme le panneau des stats", "Hide the statistics.",
-                 "Hide the stats panel.", "Close the stats"):
-        assert parse(hide, sc) == {"cmd": "stats", "show": False}, hide
-    assert parse("Masque la caméra pince", sc) == {"cmd": "camera", "cameras": ["gripper"], "show": False}
-    assert parse("Hide the camera", sc)["cmd"] == "camera"
-    assert parse("Hide the camera", sc)["show"] is False
+                 "Hide the stats panel.", "Close the stats", "Cache les statistiques.", "Cache également les statistiques"):
+        assert parse(hide, sc) == d(stats=False), hide
+    # the requests of the layout spec, several elements at once included
+    expected = {
+        "Affiche les caméras.": d(cameras=True),
+        "Réaffiche les caméras.": d(cameras=True),
+        "Je veux voir les caméras": d(cameras=True),
+        "Masque les caméras.": d(cameras=False),
+        "Affiche les caméras et les statistiques.": d(cameras=True, stats=True),
+        "Show the cameras and the stats": d(cameras=True, stats=True),
+        "Masque les caméras et les statistiques.": d(cameras=False, stats=False),
+        "Affiche les caméras sans les statistiques": d(cameras=True, stats=False),
+        "Affiche uniquement le chatbot.": d(cameras=False, stats=False),
+        "Cache tout sauf le chatbot.": d(cameras=False, stats=False),
+        "Show only the chat": d(cameras=False, stats=False),
+        "Réaffiche tout.": d(cameras=True, stats=True),
+        "Masque tout": d(cameras=False, stats=False),
+        "Affiche la caméra pince et masque les stats": d(stats=False, feeds={"names": ["gripper"], "show": True}),
+    }
+    for text, cmd in expected.items():
+        assert parse(text, sc) == cmd, text
     assert parse("les statistiques", sc) is None  # no verb: not a display command
+    for mission in ("Enlève tout de la table", "Retire le cube de la pince", "Range tout"):
+        assert parse(mission, sc) is None, mission
     for mission in ("Dépose le cube bleu sur le plateau bleu.", "Range les cubes selon leur couleur.",
                     "Mets les grands cubes sur le plateau rouge et les petits sur le bleu."):
         assert parse(mission, sc) is None
@@ -377,10 +399,10 @@ def test_missions_queue_while_camera_and_rules_answer_at_once(monkeypatch, tmp_p
     second = route["/run"](RunRequest(instruction="Range les cubes selon leur couleur."))
     cam = asyncio.run(body(route["/run"](RunRequest(instruction="Masque la caméra pince"))))
     rule = asyncio.run(body(route["/run"](RunRequest(instruction="Les grands cubes vont sur le plateau rouge."))))
-    assert cam[-1]["ui"]["show"] is False and "noté" in rule[-1]["verification"]  # immédiats, bras occupé
+    assert cam[-1]["ui"]["feeds"]["show"] is False and "noté" in rule[-1]["verification"]  # immédiats, bras occupé
     assert order == [("début", "Range la zone de travail")]  # la seconde mission attend
     gate.set()
-    lines2 = asyncio.run(body(second))
+    lines2 = [l for l in asyncio.run(body(second)) if l["type"] != "status"]
     asyncio.run(body(first))
     assert lines2[0]["entry"]["event"] == "queue" and "1 mission" in lines2[0]["entry"]["detail"]
     assert [o[0] for o in order] == ["début", "fin", "début", "fin"]  # l'une après l'autre, dans l'ordre
@@ -568,3 +590,133 @@ def test_unknown_object_parse_and_typed_answer():
     goal = {"action": "place", "cube": {"unknown": "stylo"}, "tray": {"color": "bleu"}}
     assert precise(goal, "cube", "celui de gauche")["cube"] == {"side": "gauche"}
     assert precise(goal, "cube", "Prends le cube bleu") is None  # nouvelle consigne, pas une réponse
+
+
+def test_action_plan_is_listed_then_checked(tmp_path):
+    """Tri multi-objets : le plan d'action liste saisir/déplacer/poser par cube, puis tout est coché à la fin."""
+    import random
+    from clawbot import dryrun
+    scene = dryrun.random_scene(random.Random(4), n_cubes=(3, 4))
+    events = []
+    reps, _ = dryrun.conversation(_sim_cfg(tmp_path), ["Range les cubes sur les plateaux de même couleur."], scene,
+                                  seed=4, noise=dryrun.Noise(0, 0, 0, 0), oreus=False, run_dir=tmp_path / "a",
+                                  on_event=events.append)
+    plans = [e["steps"] for e in events if e["kind"] == "étapes"]
+    first_moves = next(p for p in plans if any(s["label"].startswith("Saisir") for s in p))
+    assert [s["label"] for s in first_moves[:3]] == ["Comprendre la consigne", "Observer la scène",
+                                                     "Identifier les objets et planifier"]
+    assert first_moves[-1]["label"] == "Vérifier le résultat" and len(first_moves) % 3 == 1
+    assert any(s["state"] == "doing" for p in plans[1:-1] for s in p)  # coché au fil de l'eau, pas seulement à la fin
+    assert reps[0]["ok"] and {s["state"] for s in plans[-1]} <= {"done", "skipped"}
+
+
+@pytest.mark.parametrize("failure", ["saisie ratée", "erreur de mouvement"])
+def test_sort_defers_failed_pick_to_the_end(tmp_path, monkeypatch, failure):
+    """Tri : un objet raté (ou dont le mouvement est refusé) est laissé, les autres sont rangés sans nouvelle capture,
+    puis il est repris à la fin."""
+    import random
+    from clawbot import dryrun
+    from clawbot.robot import MotionError
+    pick, calls = dryrun.SimContext.pick, []
+
+    def flaky(self, cube, max_attempts=3):
+        calls.append(cube["xyz"][:2])  # les ids changent à chaque perception : on suit les positions
+        if len(calls) == 1:  # la toute première saisie échoue
+            if failure == "erreur de mouvement":
+                raise MotionError("point hors d'atteinte (test)")
+            return None, None, "saisie ratée (test)"
+        return pick(self, cube, max_attempts)
+    monkeypatch.setattr(dryrun.SimContext, "pick", flaky)
+    scene = dryrun.random_scene(random.Random(4), n_cubes=(4, 4))
+    events = []
+    reps, ctx = dryrun.conversation(_sim_cfg(tmp_path), ["Range les cubes sur les plateaux de même couleur."], scene,
+                                    seed=4, noise=dryrun.Noise(0, 0, 0, 0), oreus=False, run_dir=tmp_path / "a",
+                                    on_event=events.append)
+    assert reps[0]["ok"] and len(calls) >= 3
+    assert calls[-1] == calls[0] and calls[0] not in calls[1:-1]  # repris en dernier, après tous les autres
+    assert ctx.stats["perceptions"] == 3  # scène de départ, contrôle final, contrôle après la reprise
+
+
+def test_ball_grasp_beside_fixed_jaw_below_equator():
+    """Saisie : une boule a la mâchoire fixe à BALL_GAP d'elle, la pointe sous son équateur et la pince fermée juste
+    au-delà du contact ; un cube a sa face contre la mâchoire fixe, pointe à GRASP_HEIGHT, pince fermée à fond."""
+    import numpy as np
+    from types import SimpleNamespace
+    from clawbot.challenges import manipulation as m
+    from clawbot.config import Config
+    cfg, goes, closes = Config(), [], []
+    rb = SimpleNamespace(plan=lambda x, y, z, yaw=None: ({"x": x, "y": y, "z": z}, np.eye(3)),  # x local = x robot
+                         go=lambda q, label="": goes.append(q), gripper=lambda angle: closes.append(angle) or 25.0)
+    ctx = SimpleNamespace(cfg=cfg, robot=rb, log=lambda *a, **k: None, think=lambda *a: None,
+                          held_fraction=lambda color, label: 0.5)
+    for shape, size, d, offset, height, close in (
+            ("boule", "grand", 33.0, 0.0165 + m.BALL_GAP, 0.0165 - m.BALL_BELOW_EQUATOR, 23.0),
+            ("boule", "petit", 23.0, 0.0115 + m.BALL_GAP, m.BALL_FLOOR, 15.0),  # équateur sous le plancher MoveIt
+            ("cube", "grand", 35.0, cfg.cube_large / 2, m.GRASP_HEIGHT, cfg.gripper_closed)):
+        goes.clear(), closes.clear()
+        obj = {"shape": shape, "size": size, "color": "rouge", "xyz": [0.2, 0.0, 0.03], "yaw_img_deg": 0.0,
+               "height_mm": d}
+        assert m.pick(ctx, obj)[0] is obj
+        assert abs(goes[1]["x"] - (0.2 + offset + m.JAW_OFFSET)) < 1e-9, (shape, goes[1])  # position de saisie
+        assert abs(goes[1]["z"] - (cfg.z_table + height)) < 1e-9, (shape, goes[1])
+        assert closes[-1] == close, (shape, closes)
+
+
+def test_labels_agree_in_gender():
+    """« la petite boule bleue », « la grande boule verte la plus à droite » : couleur et taille accordées."""
+    from clawbot.challenges.manipulation import describe, move_steps, noun
+    assert describe({"shape": "boule", "size": "petit", "color": "bleu"}, "cube") == "la petite boule bleue"
+    assert describe({"shape": "boule", "size": "grand", "color": "vert", "side": "droite"}, "cube") == \
+        "la grande boule verte la plus à droite"
+    assert describe({"shape": "boule", "color": "rouge"}, "cube") == "la boule rouge"
+    assert describe({"size": "petit", "color": "bleu"}, "cube") == "le petit cube bleu"
+    assert describe({"color": "vert"}, "plateau") == "le plateau vert"
+    assert noun({"shape": "boule", "size": "petit", "color": "jaune"}) == "petite boule jaune"
+    assert move_steps({"shape": "boule", "size": "petit", "color": "bleu"}, {"color": "bleu"})[0] == \
+        "Saisir la petite boule bleue"
+
+
+@pytest.mark.parametrize("text, cube, tray", [
+    ("Pose la petite boule bleutée sur le plateau vert pistache.", {"shape": "boule", "size": "petit", "color": "bleu"},
+     {"color": "vert"}),
+    ("Mets la GROSSE balle rougeâtre dans le bac jaunâtre", {"shape": "boule", "size": "grand", "color": "rouge"},
+     {"color": "jaune"}),
+    ("Dépose le pavé géant émeraude sur la plaque azure", {"shape": "cube", "size": "grand", "color": "vert"},
+     {"color": "bleu"}),
+    ("prends la minuscule bille dorée", {"shape": "boule", "size": "petit", "color": "jaune"}, None),
+])
+def test_human_variants_are_understood(text, cube, tray):
+    goal = parse(text)
+    assert goal["cube"] == cube and goal.get("tray") == tray
+
+
+def test_oreus_feminine_or_plural_values_are_accepted():
+    from clawbot.challenges import from_llm
+    goal = from_llm({"action": "place", "cube": {"shape": "boule", "size": "petite", "color": "bleue"},
+                     "tray": {"color": "Vertes"}})
+    assert goal["cube"] == {"shape": "boule", "size": "petit", "color": "bleu"} and goal["tray"] == {"color": "vert"}
+    rules = from_llm({"action": "sort", "rules": [{"cube": {"color": "rouges", "shape": "boules"}, "tray": {"color": "same"}}]})
+    assert rules["rules"][0]["cube"] == {"color": "rouge", "shape": "boule"}
+
+
+def test_above_pose_descend_puis_remonte_a_l_ecart():
+    """Près de la base la pince verticale ne monte pas à APPROACH : approche plus basse, puis passage en hauteur
+    décalé vers l'extérieur pour que l'objet tenu ne frôle pas ses voisins."""
+    from types import SimpleNamespace
+
+    from clawbot.challenges.manipulation import above_pose
+    from clawbot.robot import MotionError
+
+    class Arm:  # atteint z <= 0.045 partout, plus haut seulement à plus de 0.18 m de la base
+        kin = SimpleNamespace(frame=lambda q: (np.array(q["p"]), np.eye(3)))
+
+        def plan(self, x, y, z, yaw=None):
+            if z > 0.045 and np.hypot(x, y) < 0.18:
+                raise MotionError("hors d'atteinte")
+            return {"p": (x, y, z)}, np.eye(3)
+    q, high = above_pose(Arm(), (0.15, 0.0), 0.003, 0.0, 0)  # side 0 : pointe au centre
+    assert q["p"][2] == pytest.approx(0.043) and high["p"] == pytest.approx((0.184, 0.0, 0.053))  # pointe à 0.154 (demi-mâchoire), +3 cm
+    q, high = above_pose(Arm(), (0.25, 0.0), 0.003, 0.0, 0)  # loin de la base : approche normale, pas de passage
+    assert q["p"][2] == pytest.approx(0.053) and high is None
+    with pytest.raises(MotionError):
+        above_pose(Arm(), (0.1, 0.0), 0.05, 0.0, 0)

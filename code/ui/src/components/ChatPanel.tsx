@@ -1,23 +1,44 @@
-import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Logo } from "../charte/Logo";
 import { joinTranscript } from "../lib/audio";
-import { SELECTION_MODES, type SelectionMode } from "../lib/selection";
-import { tokenRecap } from "../lib/telemetry";
+import { STATUS_LABEL } from "../lib/execution";
+import {
+  caretOnFirstLine,
+  caretOnLastLine,
+  historyDown,
+  historyUp,
+  IDLE_NAV,
+  loadHistory,
+  pushHistory,
+  saveHistory,
+  type HistoryNav,
+} from "../lib/history";
 import { EVENTS, type ChatMessage } from "../lib/types";
-import { dictationSupported, useDictation } from "../lib/useDictation";
+import { ActionPlan } from "./ActionPlan";
+import { ChoicePicker } from "./ChoicePicker";
+import { DICTATION_UI_ENABLED, dictationSupported, useDictation } from "../lib/useDictation";
+import { ResponseMetaBar } from "./ResponseMeta";
 
 interface ChatPanelProps {
   messages: ChatMessage[];
   busy: boolean;
   online: boolean;
+  /** the sandbox link is being checked (new address, first poll): the composer waits for the answer */
+  checking?: boolean;
   onSend: (text: string) => void;
+  /** answer to selection cards: the message they belong to and the real identifiers chosen */
+  onSelect: (messageId: number, ids: string[]) => void;
   /** example instructions shown on the welcome screen (click to edit) */
   suggestions?: string[];
   /** the agent server can transcribe speech (GET /health): shows the microphone button */
   dictation?: boolean;
-  /** how the agent resolves an instruction that matches several objects */
-  selectionMode: SelectionMode;
-  onSelectionModeChange: (mode: SelectionMode) => void;
+  /** a command of this window is queued or running: the stop button is shown */
+  stoppable?: boolean;
+  /** a stop was asked for and is not confirmed yet */
+  stopping?: boolean;
+  onStop?: () => void;
+  /** answer on a confirmation card (new sandbox address asked from ClawBot) */
+  onConfirm?: (messageId: number, decision: "confirm" | "cancel") => void;
 }
 
 function formatElapsed(seconds: number): string {
@@ -30,15 +51,48 @@ export function ChatPanel({
   messages,
   busy,
   online,
+  checking = false,
   onSend,
+  onSelect,
   suggestions = [],
   dictation = false,
-  selectionMode,
-  onSelectionModeChange,
+  stoppable = false,
+  stopping = false,
+  onStop,
+  onConfirm,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // instructions already sent, recalled with ↑ / ↓ like a terminal (lib/history.ts)
+  const [history, setHistory] = useState<string[]>(() => loadHistory());
+  const navRef = useRef<HistoryNav>(IDLE_NAV);
+
+  // a recalled command is edited in place: the caret goes to its end, the next ↑ / ↓ continue from there
+  const recall = useCallback((text: string) => {
+    setDraft(text);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) el.setSelectionRange(el.value.length, el.value.length);
+    });
+  }, []);
+
+  /** ↑ / ↓ in the input: true when the key went to the history (its default caret move is then cancelled). */
+  function browseHistory(e: ReactKeyboardEvent<HTMLTextAreaElement>): boolean {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
+    // Shift (selection), Alt, Ctrl and Cmd keep their usual text meaning; an IME composition owns the arrows
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return false;
+    const el = e.currentTarget;
+    const { value, selectionStart: start, selectionEnd: end } = el;
+    const move =
+      e.key === "ArrowUp"
+        ? caretOnFirstLine(value, start, end) && historyUp(history, navRef.current, value)
+        : caretOnLastLine(value, start, end) && historyDown(history, navRef.current);
+    if (!move) return false;
+    navRef.current = move.nav;
+    recall(move.text);
+    return true;
+  }
 
   // dictated text is appended to the draft, never sent directly: the operator reviews and edits it first
   const insertTranscript = useCallback((text: string) => {
@@ -52,7 +106,7 @@ export function ChatPanel({
   }, []);
   const mic = useDictation({ onText: insertTranscript });
   const { cancel: cancelDictation, clearError: clearDictationError } = mic;
-  const showMic = dictation && dictationSupported();
+  const showMic = DICTATION_UI_ENABLED && dictation && dictationSupported();
   const recording = mic.state === "recording";
   const transcribing = mic.state === "transcribing";
 
@@ -81,14 +135,24 @@ export function ChatPanel({
 
   function submit() {
     const text = draft.trim();
-    if (!text || !online) return; // while the agent works, new orders are queued by the server
+    // while the agent works, new orders are queued by the server; offline, ClawBot still answers interface requests
+    // (sandbox status or address, theme, documentation…) and launches no mission
+    if (!text || checking) return;
     onSend(text);
     setDraft("");
+    navRef.current = IDLE_NAV;
+    setHistory((h) => {
+      const next = pushHistory(h, text);
+      saveHistory(next);
+      return next;
+    });
   }
+
+  const lastAgentId = messages.findLast((m) => m.role === "agent")?.id;
 
   return (
     <div className="chatcol">
-      <div className="chat__scroll" ref={scrollRef}>
+      <div className="chat__scroll" ref={scrollRef} data-tour="thread">
         <div className="chat__inner">
           {/* always the head of the thread: scrolling back up finds the banner and its examples */}
           <div className={`welcome ${messages.length ? "welcome--top" : ""}`}>
@@ -99,13 +163,14 @@ export function ChatPanel({
               planifie, agit et vérifie son résultat, en expliquant son raisonnement.
             </p>
             {suggestions.length > 0 && (
-              <div className="suggestions">
+              <div className="suggestions" data-tour="suggestions">
                 {suggestions.map((s) => (
                   <button
                     key={s}
                     className="suggestion"
                     onClick={() => {
                       setDraft(s);
+                      navRef.current = IDLE_NAV;
                       inputRef.current?.focus();
                     }}
                   >
@@ -126,8 +191,12 @@ export function ChatPanel({
               <AgentMessage
                 key={m.id}
                 message={m}
+                // the tutorial points at ClawBot's latest answer to show the execution follow-up
+                latest={m.id === lastAgentId}
                 // only the latest question can still be answered
-                onChoose={m === messages[messages.length - 1] && online ? onSend : undefined}
+                onChoose={m === messages[messages.length - 1] ? onSend : undefined}
+                onSelect={m === messages[messages.length - 1] && online ? (ids) => onSelect(m.id, ids) : undefined}
+                onConfirm={onConfirm ? (decision) => onConfirm(m.id, decision) : undefined}
               />
             ),
           )}
@@ -145,7 +214,7 @@ export function ChatPanel({
         </div>
       </div>
 
-      <div className="composer">
+      <div className="composer" data-tour="composer">
         <div className="composer__box">
           <div className="composer__inner">
             <textarea
@@ -154,26 +223,34 @@ export function ChatPanel({
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
+                // typing leaves the history: the edited text becomes the draft that ↓ will bring back
+                navRef.current = IDLE_NAV;
                 clearDictationError();
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (browseHistory(e)) {
+                  e.preventDefault();
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   submit();
                 }
               }}
+              disabled={checking}
               placeholder={
-                !online
-                  ? "Renseignez l'adresse de la sandbox…"
+                checking
+                  ? "Vérification de la sandbox…"
+                  : !online
+                  ? "Hors ligne : demandez à ClawBot de vérifier ou de changer l'adresse de la sandbox…"
                   : recording
                     ? "Je vous écoute…"
                     : transcribing
                       ? "Transcription en cours…"
                       : busy
                         ? "L'agent travaille : un nouvel ordre attendra son tour…"
-                        : "Donnez un ordre au bras…"
+                        : "Demandez à ClawBot…"
               }
-              disabled={!online}
               aria-label="Consigne pour l'agent"
             />
             {showMic && (
@@ -186,6 +263,7 @@ export function ChatPanel({
                 <button
                   type="button"
                   className={`mic mic--${mic.state}`}
+                  data-tour="dictation"
                   onClick={() => (recording ? mic.stop() : mic.start())}
                   disabled={!online || transcribing || mic.state === "requesting"}
                   aria-pressed={recording}
@@ -216,10 +294,25 @@ export function ChatPanel({
                 </button>
               </>
             )}
+            {/* while a command runs, the stop button sits next to send (orders can still be queued, as before) */}
+            {(stoppable || stopping) && onStop && (
+              <button
+                type="button"
+                className={`stop ${stopping && !stoppable ? "stop--pending" : ""}`}
+                onClick={onStop}
+                disabled={!stoppable}
+                aria-label={stoppable ? "Arrêter la commande en cours" : "Annulation en cours"}
+                title={stoppable ? "Arrêter la commande en cours" : "Annulation en cours…"}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" fill="currentColor" />
+                </svg>
+              </button>
+            )}
             <button
               className="send"
               onClick={submit}
-              disabled={!draft.trim() || !online}
+              disabled={!draft.trim() || checking}
               aria-label="Envoyer"
               title="Envoyer"
             >
@@ -228,102 +321,65 @@ export function ChatPanel({
               </svg>
             </button>
           </div>
-          <div className="composer__footer">
-            <SelectionModePicker value={selectionMode} onChange={onSelectionModeChange} />
-            {mic.error ? (
-              <p className="hint hint--error" role="alert">
-                {mic.error}
-              </p>
-            ) : (
-              <p className="hint" role="status">
-                {recording
-                  ? "Enregistrement… cliquez sur ■ pour transcrire, Échap pour annuler"
-                  : transcribing
-                    ? "Transcription de votre message…"
-                    : "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"}
-              </p>
-            )}
-          </div>
+          {mic.error ? (
+            <p className="hint hint--error" role="alert">
+              {mic.error}
+            </p>
+          ) : (
+            <p className="hint" role="status">
+              {recording
+                ? "Enregistrement… cliquez sur ■ pour transcrire, Échap pour annuler"
+                : transcribing
+                  ? "Transcription de votre message…"
+                  : stopping && !stoppable
+                    ? "Annulation en cours : ClawBot n'enverra plus aucune action…"
+                    : stoppable
+                      ? "■ pour arrêter la commande en cours · Entrée pour envoyer un nouvel ordre"
+                      : "Entrée pour envoyer · Maj+Entrée pour aller à la ligne"}
+            </p>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-/** Compact two-option switch under the input: how the agent picks among several matching objects. */
-function SelectionModePicker({ value, onChange }: { value: SelectionMode; onChange: (mode: SelectionMode) => void }) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const current = SELECTION_MODES.find((m) => m.id === value) ?? SELECTION_MODES[0];
-  // radio group keyboard pattern: arrows move the choice (and the focus), Tab leaves the group
-  function onKeyDown(e: ReactKeyboardEvent, i: number) {
-    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const next = (i + step + SELECTION_MODES.length) % SELECTION_MODES.length;
-    onChange(SELECTION_MODES[next].id);
-    refs.current[next]?.focus();
-  }
-  return (
-    <div className="modepick">
-      <span className="modepick__label" id="modepick-label">
-        Choix de l'objet
-      </span>
-      <div
-        className="modepick__group"
-        role="radiogroup"
-        aria-labelledby="modepick-label"
-        aria-describedby="modepick-help"
-      >
-        {SELECTION_MODES.map((m, i) => {
-          const on = m.id === value;
-          return (
-            <button
-              key={m.id}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              tabIndex={on ? 0 : -1}
-              className={`modepick__opt ${on ? "modepick__opt--on" : ""} modepick__opt--${m.id}`}
-              onClick={() => onChange(m.id)}
-              onKeyDown={(e) => onKeyDown(e, i)}
-              title={m.help}
-            >
-              {m.id === "bypass" && (
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-                </svg>
-              )}
-              <span className="modepick__long">{m.label}</span>
-              <span className="modepick__short">{m.short}</span>
-            </button>
-          );
-        })}
-      </div>
-      <span id="modepick-help" className="sr-only">
-        {current.help}
-      </span>
-    </div>
-  );
-}
-
-function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: (text: string) => void }) {
+function AgentMessage({
+  message,
+  latest,
+  onChoose,
+  onSelect,
+  onConfirm,
+}: {
+  message: ChatMessage;
+  latest?: boolean;
+  onChoose?: (text: string) => void;
+  onSelect?: (ids: string[]) => void;
+  onConfirm?: (decision: "confirm" | "cancel") => void;
+}) {
   const [open, setOpen] = useState(false);
   const log = message.log ?? [];
   // the reasoning is the explanation itself: always shown, as it arrives;
   // perception, commands and checks stay one click away
   const reasoning = log.filter((e) => e.event === "reasoning");
-  const technical = log.filter((e) => e.event !== "reasoning");
+  const technical = log.filter((e) => e.event !== "reasoning" && e.event !== "steps");
+  const plan = log.findLast((e) => e.event === "steps")?.steps;
   const last = log[log.length - 1];
+  // what the agent is doing right now, from its latest journal entry: shown under the running step
+  const current = message.live ? log.findLast((e) => e.event !== "steps") : undefined;
   const textClass = message.kind ? `msg__text msg__text--${message.kind}` : "msg__text";
+  // live status of the execution (queued, being stopped); « Arrêtée » is shown with the final text
+  const liveStatus = message.live && message.status && message.status !== "running" ? message.status : null;
 
   return (
-    <div className="msg" title={tokenRecap(log)}>
+    <div className="msg msg--agent">
       <div className="msg__agent">
         <Logo size={24} />
-        <div className="msg__body">
+        <div className="msg__body" data-tour={latest && !plan?.length ? "execution" : undefined}>
+          {plan && plan.length > 0 && (
+            <ActionPlan steps={plan} live={Boolean(message.live)} activity={current?.detail} anchor={latest ? "execution" : undefined} />
+          )}
+
           {reasoning.length > 0 && (
             <ol className="thoughts" aria-live="polite">
               {reasoning.map((e, i) => (
@@ -337,15 +393,48 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
             </ol>
           )}
 
-          {message.live ? (
-            <div className="msg__note msg__note--live">
-              {last ? `${EVENTS[last.event] ?? last.event} : ${last.detail}` : "L'agent observe la scène…"}
-            </div>
-          ) : (
-            <div className={textClass}>{message.text}</div>
+          {liveStatus && (
+            <span className={`exec exec--${liveStatus}`} role="status">
+              {STATUS_LABEL[liveStatus]}
+            </span>
           )}
 
-          {onChoose && message.choices && message.choices.length > 0 && (
+          {message.live ? (
+            // a running plan step already shows the current activity: no second live line
+            plan?.some((s) => s.state === "doing") ? null : (
+            <div className="msg__note msg__note--live">
+              {message.status === "cancelling"
+                ? "Arrêt demandé : plus aucune étape ne sera lancée. J'attends la confirmation de l'agent…"
+                : last
+                  ? `${EVENTS[last.event] ?? last.event} : ${last.detail}`
+                  : "L'agent observe la scène…"}
+            </div>
+            )
+          ) : (
+            <div className={textClass}>
+              {message.kind === "stopped" && (
+                <span className="exec exec--cancelled">{STATUS_LABEL.cancelled}</span>
+              )}
+              {message.text}
+            </div>
+          )}
+
+          {message.stopError && (
+            <p className="msg__note msg__note--bad" role="alert">
+              {message.stopError}
+            </p>
+          )}
+
+          {message.confirm && <ConfirmCard confirm={message.confirm} onAnswer={onConfirm} />}
+
+          {message.options && message.options.length > 0 ? (
+            <ChoicePicker
+              options={message.options}
+              kind={message.selection}
+              onConfirm={onSelect}
+              confirmed={message.selected}
+            />
+          ) : onChoose && message.choices && message.choices.length > 0 && (
             <div className="suggestions suggestions--choices" role="group" aria-label="Préciser l'objet">
               {message.choices.map((c) => (
                 <button key={c} className="suggestion" onClick={() => onChoose(c)}>
@@ -376,8 +465,48 @@ function AgentMessage({ message, onChoose }: { message: ChatMessage; onChoose?: 
               )}
             </div>
           )}
+
+          {!message.live && <ResponseMetaBar log={log} at={message.at} />}
         </div>
       </div>
+    </div>
+  );
+}
+
+const CONFIRM_DONE: Record<string, string> = {
+  sending: "Réponse envoyée…",
+  confirmed: "Adresse appliquée",
+  cancelled: "Changement annulé",
+  failed: "Non appliquée",
+};
+
+/** Explicit confirmation of a sensitive interface action: the validated sandbox address, then apply or cancel. */
+function ConfirmCard({
+  confirm,
+  onAnswer,
+}: {
+  confirm: NonNullable<ChatMessage["confirm"]>;
+  onAnswer?: (decision: "confirm" | "cancel") => void;
+}) {
+  const pending = confirm.state === "pending" && Boolean(onAnswer);
+  return (
+    <div className="confirm" role="group" aria-label="Confirmer la nouvelle adresse de la sandbox">
+      <span className="confirm__label">Nouvelle adresse de la sandbox</span>
+      <code className="confirm__url">{confirm.url}</code>
+      {pending ? (
+        <div className="confirm__actions">
+          <button type="button" className="btn btn--primary" onClick={() => onAnswer?.("confirm")}>
+            Appliquer cette adresse
+          </button>
+          <button type="button" className="btn" onClick={() => onAnswer?.("cancel")}>
+            Annuler
+          </button>
+        </div>
+      ) : (
+        <span className={`confirm__state confirm__state--${confirm.state}`} role="status">
+          {CONFIRM_DONE[confirm.state] ?? ""}
+        </span>
+      )}
     </div>
   );
 }

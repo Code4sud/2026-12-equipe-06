@@ -15,8 +15,10 @@ import re
 
 import numpy as np
 
+from ..api import APIError
 from ..perception import point_in_tray
-from .manipulation import ALLOWED, OBJ_ONLY, Ambiguity, NotFound, canon, describe, find_same, fits, same_sort, select
+from ..robot import MotionError
+from .manipulation import ALLOWED, OBJ_ONLY, Ambiguity, NotFound, canon, describe, find_same, fits, llm_value, move_steps, noun, same_sort, select
 
 SAME = "same"  # destination « plateau de même couleur que le cube »
 KEEP = "keep"  # destination « ne pas bouger » (réponse « laisse-le » à une question de l'agent)
@@ -104,8 +106,8 @@ def from_llm(answer: dict) -> dict:
         cube, tray = r.get("cube"), r.get("tray")
         if not isinstance(cube, dict) or not isinstance(tray, dict) or not tray:
             raise ValueError(f"règle incomplète : {r!r}")
-        cube = {k: v for k, v in cube.items() if v is not None}
-        tray = {k: v for k, v in tray.items() if v is not None}
+        cube = {k: llm_value(v) for k, v in cube.items() if v is not None}
+        tray = {k: llm_value(v) for k, v in tray.items() if v is not None}
         for k, v in cube.items():
             if v not in ALLOWED.get(k, ()):
                 raise ValueError(f"cube.{k} = {v!r} non reconnu")
@@ -241,12 +243,16 @@ def capacity_issues(scene: dict, rules: list[dict]) -> list[str]:
 
 
 def name(cube: dict) -> str:
-    return f"{cube['size']} {cube['color']}" + (" (boule)" if cube.get("shape") == "boule" else "")
+    return noun(cube)
+
+
+def tombe(cube: dict) -> str:
+    return "tombée" if cube.get("shape") == "boule" else "tombé"
 
 
 # ---------------------------------------------------------------- exécution
 
-def solve(ctx, goal: dict, scene: dict, rounds: int = 3) -> dict:
+def solve(ctx, goal: dict, scene: dict, rounds: int = 4) -> dict:
     """Planifier -> enchaîner tous les dépôts sans repasser par la caméra -> contrôle final -> reprise si besoin."""
     rules = pin_sides(goal["rules"], scene)
     initial = scene
@@ -268,17 +274,20 @@ def solve(ctx, goal: dict, scene: dict, rounds: int = 3) -> dict:
         ctx.think("Rien à déplacer : la scène respecte déjà la consigne.")
         return {"ok": True, "moved": 0, "checks": []}
     plan = _order(todo)
+    ctx.plan_steps(*[s for c, t in plan for s in move_steps(c, t)], "Vérifier le résultat")
     ctx.log("plan", "plan : " + " ; ".join(f"{i}. {c['id']} -> {t['id']}" for i, (c, t) in enumerate(plan, 1)))
     ctx.think(f"Mon plan, en {len(plan)} déplacement(s), du cube le plus proche du bras au plus lointain : "
               + " ; ".join(f"{i}. {name(c)} vers {t['id']}" for i, (c, t) in enumerate(plan, 1))
-              + ". J'enchaîne tous les dépôts sans revenir à la position d'observation ; je ne regarde la table qu'à la "
-              "fin pour vérifier et corriger, ou plus tôt si une saisie ou un transport échoue.")
+              + ". J'enchaîne tous les dépôts sans revenir à la position d'observation ; un objet que je n'arrive pas "
+              "à saisir ou à transporter, je le laisse et j'y reviens à la fin, après avoir regardé la table.")
 
     moved, failures, step = 0, [], 0
     for rnd in range(1, rounds + 1):
-        scene, step, n_moved, fails = _execute(ctx, rules, scene, step, n_total)
+        # premier passage : un seul essai par objet, les récalcitrants attendent la fin ; ensuite, tous les essais
+        scene, step, n_moved, fails = _execute(ctx, rules, scene, step, n_total, attempts=1 if rnd == 1 else 3)
         moved += n_moved
         failures += fails
+        ctx.step("Vérifier le résultat")
         ctx.park()
         final = ctx.observe("contrôle final" if rnd == 1 else f"contrôle final (passage {rnd})")
         check = evaluate({"rules": goal["rules"]}, initial, final)  # règles d'origine : « le plus à droite » au départ
@@ -290,6 +299,7 @@ def solve(ctx, goal: dict, scene: dict, rounds: int = 3) -> dict:
         if check["ok"]:
             return {"ok": True, "moved": moved, "checks": check["presents"]}
         if rnd < rounds:
+            ctx.step("Vérifier le résultat", "failed")  # la reprise ajoute ses gestes et un nouveau contrôle
             ctx.think("Le résultat n'est pas complet : je reprends les cubes manquants, y compris ceux que je "
                       "n'avais pas réussi à saisir.")
             scene = final
@@ -297,13 +307,16 @@ def solve(ctx, goal: dict, scene: dict, rounds: int = 3) -> dict:
             "cause": "après contrôle : " + "; ".join(check["manquants"]) + (f" ({'; '.join(failures)})" if failures else "")}
 
 
-def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tuple[dict, int, int, list[str]]:
-    """Un passage : chaque cube à ranger, le plus proche d'abord ; un cube impossible à saisir est mis de côté.
+def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int,
+             attempts: int = 3) -> tuple[dict, int, int, list[str]]:
+    """Un passage : chaque cube à ranger, le plus proche d'abord ; un cube impossible à saisir ou tombé en route est
+    mis de côté, et le passage continue avec les autres.
 
-    Les dépôts s'enchaînent sur la dernière perception, sans replier le bras : la caméra du dessus n'est consultée
-    qu'après un incident (saisie impossible, cube tombé). Le contrôle final de solve() rattrape le reste."""
+    Les dépôts s'enchaînent sur la dernière perception, sans replier le bras. Les cubes mis de côté sont repris au
+    passage suivant, après le contrôle final de solve() qui les relocalise. Seule exception : un cube désigné par sa
+    position (« le plus à droite ») tombé en route est cherché tout de suite, pour ne pas le confondre avec un autre."""
     cfg = ctx.cfg
-    blocked: list[list[float]] = []  # positions des cubes qu'on n'a pas réussi à saisir pendant ce passage
+    blocked: list[list[float]] = []  # cubes relocalisés après une chute : repris au passage suivant
     moved, failures = 0, []
     placed: list[dict] = []  # dépôts faits depuis la dernière perception : places prises dans les plateaux
     todo, _ = assign(scene, rules)
@@ -317,40 +330,71 @@ def _execute(ctx, rules: list[dict], scene: dict, step: int, n_total: int) -> tu
         expected = len(occupants) + sum(1 for _, t in todo if t["id"] == tray["id"])
         slot = choose_slot(tray, occupants, expected)
         ctx.log("plan", f"étape {step} : {cube['id']} -> {tray['id']} en ({slot[0]:.3f}, {slot[1]:.3f})")
-        ctx.think(f"Étape {step} : je prends le {name(cube)} (le plus proche du bras parmi les {len(todo)} restants) "
+        ctx.think(f"Étape {step} : je prends {describe(cube, 'cube')} (le plus proche du bras parmi les {len(todo)} restants) "
                   f"pour {tray['id']}"
                   + (f", où {len(occupants)} cube(s) sont déjà posés : je vise l'emplacement libre le plus éloigné d'eux."
                      if occupants else (", qu'il partagera : je le pose dans un coin pour laisser la place aux suivants."
                                         if expected > 1 else ", au centre.")))
         pinned = [r for r in rules if "at" in r["cube"] and _matches(cube, r["cube"], scene["cubes"])]
         slipped = None
-        held, angle, cause = ctx.pick(cube)
+        grab, carry, put = move_steps(cube, tray)
+        ctx.step(grab)
+        try:
+            held, angle, cause = ctx.pick(cube, attempts)
+        except (MotionError, APIError) as e:  # hors d'atteinte, mouvement refusé : seul ce cube est en échec
+            held, angle, cause = None, None, f"mouvement impossible ({str(e)[:120]})"
         if held is None:
-            ctx.think(f"Je mets ce cube de côté ({cause}) et je passe au suivant.")
-            blocked.append(cube["xyz"][:2])
+            ctx.step(grab, "failed")
+            ctx.step(carry, "skipped")
+            ctx.step(put, "skipped")
+            ctx.think(f"Je laisse ce cube pour l'instant ({cause}) : je range les autres et j'y reviendrai à la fin.")
             failures.append(f"{cube['id']} : {cause}")
-        else:
-            release = min(cfg.gripper_open, (angle or cfg.gripper_open) + RELEASE_EXTRA)
-            ctx.think(f"Je le pose dans {tray['id']} et j'ouvre la pince à {release:.0f}° seulement, "
-                      f"pour ne pas heurter les cubes voisins.")
-            if ctx.drop(held, tray, slot, release):
-                for r in pinned:  # le cube épinglé est désormais à son emplacement de dépôt
-                    r["cube"]["at"] = list(slot)
-                moved += 1
-                placed.append({"xyz": [slot[0], slot[1], 0.0]})
-                todo = todo[1:]
-                continue  # pas d'incident : cube suivant, sans repasser par la caméra
-            # tombé en route : la nouvelle perception ci-dessous le remet dans les cubes à ranger
-            slipped = held
+            todo = todo[1:]
+            continue
+        release = min(cfg.gripper_open, (angle or cfg.gripper_open) + RELEASE_EXTRA)
+        ctx.think(f"Je le pose dans {tray['id']} et j'ouvre la pince à {release:.0f}° seulement, "
+                  f"pour ne pas heurter les cubes voisins.")
+        ctx.step(carry)
+        try:
+            dropped = ctx.drop(held, tray, slot, release)
+        except (MotionError, APIError) as e:  # le cube reste en main : la saisie suivante ouvre la pince d'abord
+            ctx.step(carry, "failed")
+            ctx.step(put, "skipped")
+            ctx.think(f"Je n'arrive pas à poser {describe(cube, 'cube')} dans {tray['id']} ({str(e)[:120]}) : je range les "
+                      f"autres et j'y reviendrai à la fin.")
+            failures.append(f"{cube['id']} : dépôt impossible")
+            todo = todo[1:]
+            continue
+        if dropped:
+            ctx.step(put, "done")
+            for r in pinned:  # le cube épinglé est désormais à son emplacement de dépôt
+                r["cube"]["at"] = list(slot)
+            moved += 1
+            placed.append({"xyz": [slot[0], slot[1], 0.0]})
+            todo = todo[1:]
+            continue  # pas d'incident : cube suivant, sans repasser par la caméra
+        slipped = held
+        ctx.step(carry, "failed")
+        ctx.step(put, "skipped")
+        failures.append(f"{cube['id']} : tombé pendant le transport")
+        if not pinned:  # le contrôle final le retrouvera sur la table
+            ctx.think(f"{describe(cube, 'cube').capitalize()} est {tombe(cube)} en route : je range les autres et j'y reviendrai à la fin.")
+            todo = todo[1:]
+            continue
+        ctx.step("Observer à nouveau la scène")
         ctx.park()
         new = ctx.observe_stable(f"après l'incident de l'étape {step}")
         if slipped and pinned:  # le cube épinglé est le cube de même sorte apparu là où il n'y avait rien
-            loose = [c for c in new["cubes"] if _same_kind(c, slipped) and find_same(scene, c, max_dist=0.015) is None]
+            # les cubes posés depuis la dernière perception sont « apparus » eux aussi : écartés (dépôt à ~1,5 cm près)
+            loose = [c for c in new["cubes"] if _same_kind(c, slipped) and find_same(scene, c, max_dist=0.015) is None
+                     and all(math.dist(c["xyz"][:2], p["xyz"][:2]) > 0.03 for p in placed)]
             if loose:
                 for r in pinned:
                     r["cube"]["at"] = list(loose[0]["xyz"][:2])
-                ctx.think(f"Je retrouve le {name(slipped)} tombé en ({loose[0]['xyz'][0]:.3f}, "
-                          f"{loose[0]['xyz'][1]:.3f}) : c'est toujours lui que vise la consigne, je le reprendrai.")
+                blocked.append(loose[0]["xyz"][:2])  # repris au passage suivant, après les autres
+                ctx.think(f"Je retrouve {describe(slipped, 'cube')} {tombe(slipped)} en ({loose[0]['xyz'][0]:.3f}, "
+                          f"{loose[0]['xyz'][1]:.3f}) : c'est toujours lui que vise la consigne, je le reprendrai "
+                          f"à la fin.")
         scene, placed = new, []
         todo, _ = assign(scene, rules)
         ctx.think(f"Je regarde la table : {len(todo)} cube(s) encore à ranger." if todo else

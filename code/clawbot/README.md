@@ -53,20 +53,57 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
 
 `python -m clawbot serve` sert l'interface construite dans `code/ui/dist` et la relie à l'agent :
 
-- l'adresse de la sandbox est préremplie depuis la configuration ;
+- **« Paramètres de ClawBot »** (sliders button in the header, next to the documentation « ? » and the theme toggle):
+  *Sandbox* (one field holding the current address; « Enregistrer » appears only once it changed, the address is
+  validated then applied at once and remembered by the browser), *Disposition* (three presets with a miniature:
+  chatbot only, the default; chatbot + cameras; chatbot + cameras + statistics; remembered by the browser under
+  `clawbot:layout`; the card checked is always the one matching the screen, « Par défaut » marks the saved one,
+  and a combination with no card, statistics without cameras, is shown as « Affichage personnalisé »), the sandbox
+  link pill (« Connectée » / « Hors ligne » / « Vérification… », from the existing state polling), *Sélection des objets*
+  (Manual Selection / Bypass All) and *Agent IA* (read-only: Oreus agent or keywords). The AI provider, the agent
+  and every key are set only in `.env` (`IQ_OREUS_URL`, `IQ_OREUS_AGENT`, `IQ_OREUS_KEY`, …) and never reach the
+  browser;
 - tout passe par le chat. **« Charge le scénario S3 »** (ou « passe au scénario 2 », « recharge la scène ») recharge
   ce scénario, ce qui remet sa scène à l'état initial, puis décrit la scène vue ;
 - une consigne est exécutée sur la scène présente (sans rechargement) ; les consignes officielles et ces commandes
   sont proposées en suggestions ;
-- **« Masque la caméra pince »**, « Affiche la caméra top », « Cache toutes les caméras » : l'agent affiche ou masque
-  les flux (choix gardé par le navigateur). Un flux masqué n'est plus demandé au serveur. Ces commandes sont
-  reconnues par mots-clés (`clawbot/commands.py`) avant toute mission et ne touchent pas au bras ;
+- **affichage piloté par la conversation** : « Affiche les caméras », « Affiche les statistiques », « Affiche les
+  caméras et les statistiques », « Masque les caméras », « Cache les statistiques », « Affiche uniquement le
+  chatbot », « Cache tout sauf le chatbot », « Réaffiche tout », « Masque la caméra pince »… Ces commandes sont
+  reconnues par mots-clés (`clawbot/commands.py`) avant toute mission et ne touchent pas au bras. **Un seul état
+  d'affichage** (`ui/src/lib/layout.ts`, `displayReducer`) reçoit les cartes des paramètres, ClawBot et l'onglet des
+  statistiques : la carte cochée suit toujours l'écran. Caméras et statistiques ont des états **indépendants** :
+  demander les statistiques n'ouvre jamais les caméras (« Affiche uniquement les statistiques » depuis « Chatbot »
+  donne Chatbot + statistiques), « uniquement » / « tout sauf » masque l'autre section. Une combinaison sans carte
+  dédiée (Chatbot + statistiques) est un affichage personnalisé, nommé discrètement sous les cartes ; dès que
+  l'écran correspond de nouveau à une carte, elle est cochée. Seule la disposition choisie dans les paramètres est gardée au rechargement ; une demande faite à ClawBot
+  est temporaire. La confirmation de ClawBot est écrite d'après l'état réellement appliqué ; une commande invalide
+  ne change rien et le dit. Un flux masqué n'est plus demandé au serveur ;
+- **interface actions driven by ClawBot**: « Ouvre la documentation », « Passe en mode sombre », « Active / Désactive
+  le Bypass All », « Quel est le statut de la sandbox ? », « Change l'adresse de la sandbox pour https://… » (explicit
+  confirmation card), « Relance le tutoriel », « Relance la présentation de ClawBot ». A closed allow-list with strict
+  argument schemas, validated by the server; the interface runs each action with its own existing control and
+  reports the state really shown, and only then does ClawBot confirm it. Every sandbox address the server calls goes
+  through one security policy (https:443 public, or hosts allowed in `.env`; never internal or metadata addresses, no
+  redirects). Details, schemas and limits: [`INTERFACE_ACTIONS.md`](INTERFACE_ACTIONS.md);
 - **l'agent explique son raisonnement au fur et à mesure** : chaque décision (ce qu'il voit, ce qu'il a compris,
   pourquoi ce cube et ce plateau, comment il saisit, ce que montre la caméra de pince, le contrôle final)
   s'affiche en phrases dès qu'elle est prise ; le journal technique (commandes, perceptions) reste dépliable ;
 - si la consigne est ambiguë, l'agent pose sa question au lieu d'agir ; **le message suivant est lu comme la
   réponse** et complète la consigne en attente (« Laisse-le en place », « Mets-les sur le plateau jaune ») ;
-- **object selection mode** (switch under the input, kept for the whole conversation): *Sélection manuelle* (default)
+- **cartes de sélection** : quand plusieurs objets de la scène correspondent (ou aucun), chaque objet perçu est une
+  carte (nom, taille, position, plateau où il est déjà, identifiant réel `cube-vert-3`, coordonnées) avec un
+  indicateur rond. Sélection **unique** (radio) par défaut ; **multiple** (cases) seulement si l'action peut viser
+  plusieurs objets l'un après l'autre et que la consigne en désigne plusieurs (« Dépose deux cubes verts sur le
+  plateau bleu » : jusqu'à 2). « Confirmer la sélection » envoie les identifiants (`selection` de `POST /run`) ;
+  la consigne reprend sans être relue, l'objet est retrouvé à sa position perçue (`at`), plusieurs objets passent
+  par le rangement objet par objet avec contrôle final (`tri.solve`). Un objet unique et sans ambiguïté ne
+  déclenche aucune question ;
+- **plan d'action animé** : chaque étape suit les événements `steps` du backend (`Context.step`) : en attente
+  (cercle pointillé), en cours (ligne mise en évidence, anneau qui tourne, activité réelle de l'agent en dessous),
+  terminée (coche avec une courte animation), échec (croix et cause), interrompue / annulée (tiret, jamais en vert),
+  inutile (barrée). Les étapes terminées d'un long plan se replient ;
+- **object selection mode** (settings window, kept for the whole conversation): *Sélection manuelle* (default)
   keeps the question above when several objects match; *Bypass All* lets the agent pick the object itself from the
   perceived scene: the user's description first, objects already in a tray excluded, the object designated earlier in
   the conversation, then the one closest to the gripper. With no eligible object or a tie (< 1 cm), it still asks.
@@ -75,20 +112,37 @@ python -m pytest tests/test_clawbot.py tests/test_transcription.py -q   # tests 
   une autre attend son tour dans une file (« Le bras est occupé : mission en file d'attente, 1 mission(s) avant
   celle-ci »), dans l'ordre d'envoi ; une commande qui ne touche pas au bras (caméras, règles, question) s'exécute
   tout de suite ;
+- **arrêter une commande en cours** : pendant qu'une commande du bras est en file ou s'exécute, un bouton ■ apparaît à
+  côté du bouton d'envoi (on peut toujours mettre un nouvel ordre en file). Il arrête toutes les commandes lancées
+  depuis cette fenêtre, chacune par son identifiant, jamais celles d'un autre opérateur. L'arrêt est réel, côté
+  serveur : plus aucune requête vers la sandbox ou Oreus ne part, une réponse arrivée après l'arrêt n'est pas
+  exploitée, toute attente s'interrompt et aucune étape suivante ne démarre. Si un mouvement du bras a été commandé,
+  l'ordre d'arrêt de la sandbox (`POST /move/stop`) est envoyé aussitôt, et rien d'autre (ni repli, ni ouverture de
+  pince, ni retour en arrière) : la réponse dit si la sandbox l'a accepté, sans prétendre que le bras est immobile.
+  L'interface montre « Annulation en cours… » puis « Arrêtée » une fois l'arrêt confirmé (jamais « réussi », et pas
+  en rouge comme un échec) ; le plan d'action garde les étapes faites et marque l'étape interrompue et les étapes non
+  exécutées. Une commande en file est retirée sans jamais démarrer ; une commande déjà finie n'est pas touchée ;
 - **règles annoncées** : « Les grands cubes vont sur le plateau rouge », « Oublie les règles », « Quelles sont les
   règles ? » sont retenues ou rappelées tout de suite, sans bouger le bras ; « Range la zone de travail » les applique ;
-- **dictation**: the microphone button in the input field records the instruction spoken aloud; a second click
+- **dictation** (hidden from the interface for now, `DICTATION_UI_ENABLED` in `ui/src/lib/useDictation.ts`; the code and `POST /transcribe` are kept): the microphone button in the input field records the instruction spoken aloud; a second click
   stops recording (Escape cancels it) and the text recognized by Qwen3-ASR-1.7B is inserted in the field, to be
   reviewed and edited before sending (see "Dictation" below);
 - caméras du dessus, de la pince et de profondeur en direct ; état du bras dans le panneau de statistiques.
 
 Contrat (`clawbot/server.py`) : `POST /run` renvoie un flux NDJSON, une ligne
-`{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` (avec `ui: {cameras, show}`
+`{"type": "log", "entry": {ts, event, detail}}` par étape puis `{"type": "result", ...}` (avec `ui: {cameras?, stats?, feeds?: {names, show}}`
 pour une commande d'affichage) ; `GET /robot-state`, `GET /camera/{top|gripper}` et `GET /depth-preview` relaient la
 sandbox (pas d'en-têtes CORS). **Les relais sont partagés** : chaque ressource est lue au plus une fois par seconde
 par le serveur et la même copie est servie à tous les clients connectés, quel que soit leur nombre. Les missions du
 bras passent une par une par une file (ligne `{"event": "queue"}` dans le flux tant qu'elles attendent) ; `GET /health`
-donne `busy` et `queue`. La mémoire de conversation (règles, question en attente) est commune à tous les clients : un
+donne `busy` et `queue`. Chaque mission reçoit un identifiant unique : première ligne du flux
+`{"type": "status", "run_id", "status": "pending"|"running"|"cancelling"}`, et la ligne `result` porte `run_id` et
+`status` (`completed`, `failed` ou `cancelled`). `POST /runs/{run_id}/cancel` arrête cette exécution et elle seule
+(idempotent ; rend `status`, `already` si elle était déjà finie, `arm` = arrêt du bras envoyé ou non). Le mécanisme
+(`clawbot/cancel.py`) : un jeton vérifié avant et après chaque requête (`RobotAPI._call`), dans chaque attente et au
+début de chaque étape (`Context.step`) ; `Cancelled` dérive de `BaseException` pour ne jamais être avalé par un
+`except Exception` de l'agent. Tests hors ligne : `python -m pytest tests/test_cancellation.py -q` (simulation et HTTP
+simulé, jamais le bras) et `node ui/qa/stop-qa.mjs` contre `serve --dry-run`. La mémoire de conversation (règles, question en attente) est commune à tous les clients : un
 seul bras, une seule scène.
 `serve --dry-run` joue les missions sur une scène simulée (vue de dessus dessinée, pas de caméra de pince ni de
 profondeur) : pour essayer l'interface, la file et le dialogue sans occuper le bras.

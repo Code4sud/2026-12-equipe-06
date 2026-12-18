@@ -8,10 +8,8 @@
   --glass-edge: #ffffffe6;
   --glass-line: #1d1c1a1f;
   --glass-lens: #ffffffd9;
-  --glass-scrim: #1d1c1a47;
+  --glass-scrim: #00000014;
   --glass-shadow: 0 30px 90px #0000003d, 0 4px 16px #00000014;
-  --glow-a: #1f6f6199;
-  --glow-b: #4f7fc780;
 }
 :root[data-theme="dark"] {
   --glass: #1b1d21b3;
@@ -19,13 +17,9 @@
   --glass-edge: #ffffff47;
   --glass-line: #ffffff1f;
   --glass-lens: #ffffff24;
-  --glass-scrim: #00000080;
+  --glass-scrim: #00000059;
   --glass-shadow: 0 30px 90px #000000a6, 0 4px 16px #00000059;
-  --glow-a: #6ecfb959;
-  --glow-b: #5b86d659;
 }
-
-.iconbtn.iconbtn--s { width: 24px; height: 24px; font-size: var(--fs-caption); font-weight: 600; }
 
 /* le dialogue couvre l'écran ; aucun filtre ni opacité ici, sinon le verre
    du panneau ne verrait plus la page derrière lui */
@@ -45,22 +39,10 @@
   transition: background-color 0.3s ease, overlay 0.3s allow-discrete, display 0.3s allow-discrete;
 }
 .doc[open] { display: grid; place-items: center; background: var(--glass-scrim); }
-.doc::backdrop { background: transparent; }
-
-.doc__glow {
-  position: absolute;
-  width: 46vmax;
-  height: 46vmax;
-  border-radius: var(--radius-pill);
-  filter: blur(70px);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.4s ease;
-}
-.doc[open] .doc__glow { opacity: 1; }
-.doc__glow--a { top: -14vmax; left: -6vmax; background: var(--glow-a); animation: doc-drift 18s ease-in-out infinite alternate; }
-.doc__glow--b { right: -8vmax; bottom: -18vmax; background: var(--glow-b); animation: doc-drift 22s ease-in-out infinite alternate-reverse; }
-@keyframes doc-drift { to { transform: translate(8vmax, 5vmax) scale(1.12); } }
+/* fond neutre (doc et paramètres) : léger voile gris et flou, sans couleur ni lueur ;
+   le flou est sur ::backdrop pour que le verre du panneau voie encore la page */
+.doc::backdrop { background: transparent; transition: backdrop-filter 0.3s ease; }
+.doc[open]::backdrop { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 
 .doc__panel {
   position: relative;
@@ -94,7 +76,7 @@
 
 @starting-style {
   .doc[open] { background: transparent; }
-  .doc[open] .doc__glow { opacity: 0; }
+  .doc[open]::backdrop { -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); }
   .doc[open] .doc__panel { opacity: 0; transform: translateY(-24px) scale(0.92); }
 }
 
@@ -230,8 +212,8 @@
   .doc__cards, .doc__cards--2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .doc, .doc__panel, .doc__lens, .doc__glow { transition: none; }
-  .doc__glow, .doc__page { animation: none; }
+  .doc, .doc::backdrop, .doc__panel, .doc__lens { transition: none; }
+  .doc__page { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .doc__panel { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }

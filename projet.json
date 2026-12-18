@@ -8,6 +8,6 @@
   "demo_ordinateur": "Maxime Coustabeau",
   "stack": ["Python", "FastAPI", "OpenCV", "NumPy", "Oreus", "React", "TypeScript", "Vite", "Docker", "pytest"],
   "demo": "http://146.59.131.64:8100/",
-  "video": "",
+  "video": "ClawBot_Demo.mp4",
   "captures": ["captures/clawbot-accueil.jpg", "captures/clawbot-question.jpg", "captures/clawbot-plan.jpg", "captures/s2-perception-avant.jpg", "captures/s2-camera-pince.jpg", "captures/clawbot-controle.jpg"]
 }

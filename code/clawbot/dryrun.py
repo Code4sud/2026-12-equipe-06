@@ -95,7 +95,7 @@ class SimContext(Context):
     """Contexte de mission dont le bras et les caméras sont une scène simulée."""
 
     def __init__(self, cfg: Config, run_dir: Path, scene: dict, rng: random.Random, noise: Noise | None = None,
-                 on_event=None, session: Session | None = None, pace: float = 0.0):
+                 on_event=None, session: Session | None = None, pace: float = 0.0, cancel=None):
         self.pace = pace  # secondes par geste : rend une démonstration visible dans l'interface
         self.sim = copy.deepcopy(scene)
         self.rng, self.noise = rng, noise or Noise()
@@ -103,7 +103,7 @@ class SimContext(Context):
         self.gripper_at: tuple[float, float] = (0.0, 0.0)
         self.stats = {"saisies": 0, "saisies_ratees": 0, "depots": 0, "bousculades": 0, "glissades": 0,
                       "perceptions": 0}
-        super().__init__(cfg, run_dir, on_event, session)
+        super().__init__(cfg, run_dir, on_event, session, cancel)
 
     def _connect(self) -> None:
         self.robot = SimpleNamespace(state_ok=True)
@@ -125,7 +125,7 @@ class SimContext(Context):
         self.n_obs += 1
         (self.dir / f"obs{self.n_obs:02d}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1),
                                                              encoding="utf-8")
-        self.log("perception", f"{label} : {describe_scene(scene)}")
+        self.log("perception", f"{label} : {describe_scene(scene)}", scene=self.scene_snapshot(scene))
         return scene
 
     def observe_stable(self, label: str, tries: int = 10) -> dict:
@@ -146,7 +146,7 @@ class SimContext(Context):
                 self.log("saisie", f"simulation : saisie ratée (essai {attempt})")
                 self._shift(target, 0.006)
                 continue
-            time.sleep(self.pace)
+            self.cancel.sleep(self.pace)  # un geste simulé s'interrompt à l'arrêt
             self.sim["cubes"].remove(target)
             self.held = target
             self.log("saisie", f"simulation : {target['id']} saisi (essai {attempt})")
@@ -160,7 +160,7 @@ class SimContext(Context):
         return 17.5 if self.held else 1.0
 
     def drop(self, cube: dict, tray: dict, xy=None, release: float | None = None) -> bool:
-        time.sleep(self.pace)
+        self.cancel.sleep(self.pace)  # un geste simulé s'interrompt à l'arrêt
         x, y = xy if xy is not None else tray["xyz"][:2]
         if self.rng.random() < self.noise.slip:  # le cube tombe quelque part entre la prise et le plateau
             fallen, self.held = self.held, None

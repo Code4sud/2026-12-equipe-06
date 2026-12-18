@@ -6,6 +6,9 @@ import { ChatPanel } from "./components/ChatPanel";
 import { InfoTip } from "./components/InfoTip";
 import { SettingsIcon, SettingsModal } from "./components/SettingsModal";
 import { StatsPanel } from "./components/StatsPanel";
+import { Tutorial } from "./components/tutorial/Tutorial";
+import { tourSteps } from "./components/tutorial/steps";
+import { StoryPresentation } from "./components/story/StoryPresentation";
 import {
   activePreset,
   ALL_FEEDS,
@@ -27,6 +30,8 @@ import { DEFAULT_SELECTION_MODE, runRequest, selectionText, type SelectionMode }
 import { confirmInterfaceAction, runInterfaceAction, type InterfaceHost } from "./lib/interfaceActions";
 import { summarizeCompute } from "./lib/telemetry";
 import { latestSnapshot, sceneStats } from "./lib/scene";
+import { markTutorialSeen, scheduleFirstVisit } from "./lib/tutorial";
+import { finishStory, shouldAutoOpen, type StoryEnd } from "./lib/story";
 import type { CameraId, ChatMessage, LogEntry, PendingConfirmation, RobotState, RunResult, Scenario, StreamLine } from "./lib/types";
 import { useCameraFrames } from "./lib/useCameraFrames";
 
@@ -76,6 +81,19 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [robotUrl, setRobotUrl] = useState(() => localStorage.getItem(URL_KEY) ?? "");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // story presentation: opens by itself on the first visit only (read synchronously, so it is there on the first
+  // render); a replay from the settings mounts it again from the first slide, whatever the cookie says
+  const [storyOpen, setStoryOpen] = useState(shouldAutoOpen);
+  const [storyRound, setStoryRound] = useState(0);
+  const endStory = useCallback((reason: StoryEnd) => {
+    setStoryOpen(false);
+    finishStory(reason);
+  }, []);
+  const replayStory = useCallback(() => {
+    setSettingsOpen(false);
+    setStoryRound((r) => r + 1);
+    setStoryOpen(true);
+  }, []);
   // single source of truth for what is wanted on screen: settings cards, ClawBot and the statistics tab all go
   // through this reducer (lib/layout.ts); a ref mirrors it so a command can be confirmed from the state it produced
   const [display, dispatchDisplay] = useReducer(displayReducer, undefined, initialDisplayState);
@@ -113,6 +131,18 @@ export default function App() {
     selectionModeRef.current = selectionMode;
     robotUrlRef.current = robotUrl;
   }, [selectionMode, robotUrl]);
+  // interactive tutorial: null when closed, otherwise the run number (a replay starts again from the introduction)
+  const [tutorialRun, setTutorialRun] = useState<number | null>(null);
+  const startTutorial = useCallback(() => setTutorialRun((n) => (n ?? 0) + 1), []);
+  const endTutorial = useCallback(() => {
+    // finished, skipped or closed: no longer offered automatically (the user's settings are left untouched)
+    markTutorialSeen();
+    setTutorialRun(null);
+  }, []);
+
+  // first visit: offered once, after the story presentation when it is on screen
+  useEffect(() => scheduleFirstVisit(startTutorial), [startTutorial]);
+
   /**
    * ClawBot's interface actions go through the same handlers as the interface's own controls: the theme toggle, the
    * settings selector and sandbox field, the « ? » button. No second state: the observed state is read from them.
@@ -129,6 +159,15 @@ export default function App() {
       setTheme,
       setSelectionMode,
       setRobotUrl,
+      // this build has both launchers: the tutorial and the story, restarted from the beginning
+      restartTutorial: () => {
+        startTutorial();
+        return true;
+      },
+      restartStory: () => {
+        replayStory();
+        return true;
+      },
       readState: () => ({
         docs_open: docRef.current?.open ?? false,
         theme: document.documentElement.dataset.theme,
@@ -136,9 +175,8 @@ export default function App() {
         robot_url: robotUrlRef.current,
       }),
     }),
-    [],
+    [replayStory, startTutorial],
   );
-
   // the agent server knows its sandbox address and the loadable scenarios
   useEffect(() => {
     fetch("/health")
@@ -267,6 +305,7 @@ export default function App() {
   // wanted (display) crossed with available: no empty area, no placeholder
   const layout = visibleLayout(display, shownCameras.length > 0, statsAvailable);
   const showStats = display.stats && statsAvailable;
+  const tutorialSteps = useMemo(() => tourSteps({ cameras: shownCameras }), [shownCameras]);
   const statsPanel = layout === "cameras" && showStats;
   const availableRef = useRef({ cameras: false, stats: false });
   useLayoutEffect(() => {
@@ -490,7 +529,7 @@ export default function App() {
 
         <span className="topbar__spacer" />
 
-        <span className="statusline">
+        <span className="statusline" data-tour="status">
           <span className={`dot ${connected ? "dot--ok" : "dot--bad"}`} />
           <span>{connected ? "Connecté" : "Hors ligne"}</span>
         </span>
@@ -499,6 +538,7 @@ export default function App() {
           <button
             type="button"
             className="iconbtn"
+            data-tour="settings"
             onClick={() => setSettingsOpen(true)}
             aria-label="Ouvrir les paramètres de ClawBot"
             aria-haspopup="dialog"
@@ -528,7 +568,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={`layout layout--${layout} ${statsPanel ? "layout--stats" : ""}`}>
+      <main className={`layout layout--${layout} ${statsPanel ? "layout--stats" : ""}`} data-tour="dashboard">
         <ChatPanel
           messages={messages}
           busy={busy}
@@ -555,6 +595,7 @@ export default function App() {
               <button
                 type="button"
                 className={`drawer-toggle ${display.stats ? "drawer-toggle--open" : ""}`}
+                data-tour="statistics-toggle"
                 onClick={() => applyDisplay({ stats: !display.stats }, "tab")}
                 aria-expanded={display.stats}
                 aria-controls="stats-panel"
@@ -575,13 +616,13 @@ export default function App() {
 
             <div className="side__body">
               {showStats && (
-                <div className="side__stats">
+                <div className="side__stats" data-tour="statistics">
                   <StatsPanel robot={robot} compute={compute} online={connected} scene={scene} />
                 </div>
               )}
 
               {layout === "cameras" && (
-                <div className="side__cams">
+                <div className="side__cams" data-tour="cameras">
                   {/* the count lets narrow screens size the strip to the cameras really shown */}
                   <div className="cams" style={{ "--cams": shownCameras.length } as CSSProperties}>
                     {shownCameras.map((id, i) => (
@@ -605,6 +646,7 @@ export default function App() {
         )}
       </main>
 
+      {storyOpen && <StoryPresentation key={storyRound} onEnd={endStory} />}
       <CameraModal target={camera} online={connected} onClose={() => setCamera(null)} />
       <SettingsModal
         open={settingsOpen}
@@ -620,7 +662,13 @@ export default function App() {
         selectionMode={selectionMode}
         onSelectionModeChange={setSelectionMode}
         understanding={understanding}
+        onReplayTutorial={() => {
+          setSettingsOpen(false);
+          startTutorial();
+        }}
+        onReplayStory={replayStory}
       />
+      {tutorialRun !== null && <Tutorial key={tutorialRun} steps={tutorialSteps} onEnd={endTutorial} />}
     </div>
   );
 }

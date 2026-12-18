@@ -9,6 +9,8 @@ interface ActionPlanProps {
   live: boolean;
   /** what the agent is doing right now (latest journal entry), shown under the running step */
   activity?: string;
+  /** tutorial anchor (`data-tour`) when this plan belongs to ClawBot's latest answer */
+  anchor?: string;
 }
 
 const STATUS_TEXT = {
@@ -24,7 +26,7 @@ const STATUS_TEXT = {
  * cancelled). The running step carries the only looping animation; done and failed play a short one-off transition
  * when they arrive. Everything follows the backend's step events.
  */
-export function ActionPlan({ steps: raw, live, activity }: ActionPlanProps) {
+export function ActionPlan({ steps: raw, live, activity, anchor }: ActionPlanProps) {
   const steps = settleSteps(raw, live);
   const [unfolded, setUnfolded] = useState(false);
   const { done, total, pct } = planProgress(steps);
@@ -32,7 +34,7 @@ export function ActionPlan({ steps: raw, live, activity }: ActionPlanProps) {
   const folded = unfolded ? 0 : foldedCount(steps);
 
   return (
-    <section className={`plan plan--${status}`} aria-label="Plan d'action">
+    <section className={`plan plan--${status}`} aria-label="Plan d'action" data-tour={anchor}>
       <div className="plan__head">
         <span className="plan__title">Plan d'action</span>
         <span className="plan__status" aria-live="polite">

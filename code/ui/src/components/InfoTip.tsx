@@ -12,6 +12,7 @@ export function InfoTip({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement 
       <button
         type="button"
         className="iconbtn iconbtn--glyph"
+        data-tour="docs"
         onClick={() => {
           const dialog = dialogRef.current;
           if (dialog && !dialog.open) dialog.showModal();

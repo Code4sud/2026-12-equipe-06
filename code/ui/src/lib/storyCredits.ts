@@ -5,7 +5,8 @@
  * Sources, nothing else:
  * - roles of the organisations: the official hackathon site (« Qui apporte quoi », belugo.code4sud.fr) and README.md;
  * - names and schools: projet.json;
- * - GitHub accounts: the authors of this repository's commits, as GitHub itself links them.
+ * - GitHub accounts: the authors of this repository's commits, as GitHub itself links them;
+ * - LinkedIn profiles: given by the team.
  *
  * A link or a picture that is not known stays empty: the card then shows no button for it (never a dead link) and
  * initials instead of the photo. Logos and photos are plain files, picked up by name (see components/story):
@@ -80,9 +81,9 @@ export interface TeamMember {
 
 /** team 06, in the order of projet.json */
 export const TEAM_MEMBERS: readonly TeamMember[] = [
-  { id: "nicolas-audibert", firstName: "Nicolas", lastName: "Audibert", github: "https://github.com/TTG-Phyros" },
-  { id: "maxime-coustabeau", firstName: "Maxime", lastName: "Coustabeau", github: "https://github.com/MaximeCstb" },
-  { id: "imane-el-halimi", firstName: "Imane", lastName: "El Halimi", github: "https://github.com/imanelhh" },
+  { id: "nicolas-audibert", firstName: "Nicolas", lastName: "Audibert", github: "https://github.com/TTG-Phyros", linkedin: "https://www.linkedin.com/in/nicodibert/" },
+  { id: "maxime-coustabeau", firstName: "Maxime", lastName: "Coustabeau", github: "https://github.com/MaximeCstb", linkedin: "https://www.linkedin.com/in/maxime-coustabeau-610959267/" },
+  { id: "imane-el-halimi", firstName: "Imane", lastName: "El Halimi", github: "https://github.com/imanelhh", linkedin: "https://www.linkedin.com/in/imane-el-halimi-368498264/" },
   { id: "jules-liegeois", firstName: "Jules", lastName: "Liegeois" },
 ];
 

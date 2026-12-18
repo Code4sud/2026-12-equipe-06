@@ -27,6 +27,8 @@ interface SettingsModalProps {
   understanding: "oreus" | "rules" | null;
   /** restarts the interactive tutorial from its introduction, whatever its cookie says; no setting is reset */
   onReplayTutorial: () => void;
+  /** replays the story presentation from its first slide (closes the settings, changes no other setting) */
+  onReplayStory: () => void;
 }
 
 /** ClawBot settings: sandbox, layout, object selection, AI agent. Same dialog as the documentation, plainer surface. */
@@ -45,6 +47,7 @@ export function SettingsModal({
   onSelectionModeChange,
   understanding,
   onReplayTutorial,
+  onReplayStory,
 }: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   // a new round at each opening: the sandbox field starts again from the address really in force
@@ -116,6 +119,13 @@ export function SettingsModal({
                 text="Apprenez à utiliser les fonctionnalités de ClawBot."
                 action="Recommencer le tutoriel"
                 onReplay={onReplayTutorial}
+              />
+            </Section>
+            <Section id="settings-story" title="Présentation de ClawBot">
+              <ReplayEntry
+                text="Découvrez l'histoire, l'origine et l'ambition de ClawBot."
+                action="Revoir la présentation"
+                onReplay={onReplayStory}
               />
             </Section>
           </div>

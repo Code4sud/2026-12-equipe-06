@@ -158,11 +158,14 @@ def solve(ctx, goal: dict, scene: dict) -> dict:
     announced = ctx.session.rules if ctx.session else []
     rules = own + announced + [DEFAULT]
     ctx.log("décision", f"règles appliquées : {rules}")
-    ctx.think("Pour ranger, j'applique dans l'ordre "
-              + (f"les règles de la consigne ({describe_rules(own)}), " if own else "")
-              + (f"les règles annoncées ({describe_rules(announced)}), " if announced else "")
-              + "puis, pour tous les autres cubes, le plateau de leur couleur. Pour chaque cube, la première règle "
-                "qui le désigne l'emporte.")
+    if own or announced:
+        ctx.think("Pour ranger, j'applique dans l'ordre "
+                  + (f"les règles de la consigne ({describe_rules(own)}), " if own else "")
+                  + (f"les règles annoncées ({describe_rules(announced)}), " if announced else "")
+                  + "puis, pour tous les autres cubes, le plateau de leur couleur. Pour chaque cube, la première règle "
+                    "qui le désigne l'emporte.")
+    else:
+        ctx.think("Pour ranger, sans règle donnée ni annoncée, je mets chaque cube sur le plateau de sa couleur.")
 
     # applicable à la scène vue ? Sinon on demande AVANT d'agir
     _, left = tri.assign(scene, tri.pin_sides(rules, scene))
